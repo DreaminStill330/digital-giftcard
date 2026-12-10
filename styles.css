@@ -1,0 +1,638 @@
+:root {
+  --font-card: "Cormorant Garamond", "Noto Serif SC", Georgia, "Songti SC", serif;
+
+  --ink-main: #4a3f46;
+  --ink-soft: #7b6d75;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+button,input,select,textarea { font-family: inherit; }
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-card);
+  color: var(--ink-main);
+  background: #faf2ea;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Paper theater backdrop, below the transparent scene canvas. */
+.studio-backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 42%, #fffaf0 0%, #fbf2ec 29%, transparent 67%),
+    radial-gradient(ellipse at 7% 32%, #e8dfef, transparent 57%),
+    radial-gradient(ellipse at 94% 24%, #ecd7e4, transparent 59%),
+    radial-gradient(ellipse at 100% 62%, #e0e6ef, transparent 59%),
+    linear-gradient(180deg, #f6ebed 0%, #f0e1ec 45%, #e9d6ca 100%);
+}
+
+.theater-mist {
+  position: absolute;
+  inset: -6%;
+  background:
+    radial-gradient(ellipse 46% 17% at 13% 38%, #fff7f2b3, transparent),
+    radial-gradient(ellipse 50% 21% at 82% 42%, #fdf1f9c4, transparent),
+    radial-gradient(ellipse 35% 24% at 90% 17%, #fff8ebb3, transparent),
+    radial-gradient(ellipse 41% 16% at 6% 67%, #efddeaab, transparent);
+  animation: theater-mist-drift 31s ease-in-out infinite alternate;
+}
+
+.theater-wing {
+  position: absolute;
+  width: clamp(220px, 38vw, 690px);
+  height: clamp(275px, 66vh, 720px);
+  background: url("./assets/ornate/theater-wing.webp") left bottom / contain no-repeat;
+  opacity: .62;
+  translate: var(--theater-x, 0px) var(--theater-y, 0px);
+  mask-image: linear-gradient(180deg, transparent, #000 17%, #000 76%, transparent);
+}
+
+.theater-wing--left { left: .5vw; top: 15%; }
+.theater-wing--right {
+  right: max(16px, .5vw);
+  top: 15%;
+  transform: scaleX(-1);
+  opacity: .50;
+}
+
+.theater-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 33% 37% at 50% 28%, #fff9ef61, transparent),
+    radial-gradient(ellipse 64% 20% at 47% 100%, #f2d9bd7d, transparent),
+    linear-gradient(180deg, #fffaf34d, transparent 23%, transparent 67%, #f6e4d4a6);
+}
+
+@keyframes theater-mist-drift {
+  from { transform: translate(-1.5%, -.6%) scale(1.01); opacity: .76; }
+  to { transform: translate(1.6%, 1%) scale(1.045); opacity: 1; }
+}
+
+@media (max-width: 650px) {
+  .theater-wing { opacity: .43; width: 57vw; height: 51vh; }
+  .theater-wing--left { left: -23vw; top: 14%; }
+  .theater-wing--right { right: 16px; top: 23%; width: 36vw; opacity: .33; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theater-mist { animation: none; }
+  .theater-wing { translate: none; }
+}
+
+/* ---------- 3D 舞台 ---------- */
+.canvas-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  cursor: grab;
+  touch-action: none;
+}
+
+.canvas-stage:active {
+  cursor: grabbing;
+}
+
+.canvas-stage.is-pan-mode {
+  cursor: move;
+}
+
+/* ---------- 轻柔手势提示 ---------- */
+.gesture-whisper {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  pointer-events: none;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(255, 251, 246, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 22px rgba(96, 76, 86, 0.08);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  transition: opacity 0.45s ease;
+}
+
+.gesture-whisper.is-faded {
+  opacity: 0;
+}
+
+/* ---------- 极简右下角悬浮工具 ---------- */
+.floating-tools {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(255, 251, 246, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(92, 72, 84, 0.12);
+}
+
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 188, 178, 0.35);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-main);
+  font-family: var(--font-card);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.tool-pill:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.tool-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(196, 174, 214, 0.45);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink-main);
+  font-size: 16px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.tool-circle:hover {
+  background: #ffffff;
+}
+
+/* ---------- 弹窗基底 ---------- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(58, 48, 58, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: fadeIn 0.28s ease;
+}
+
+.modal-overlay--harbor {
+  background: rgba(34, 52, 68, 0.42);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.paper-modal {
+  position: relative;
+  width: min(490px, 92vw);
+  padding: 36px 32px 32px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at top left, rgba(255, 240, 232, 0.9), transparent 55%),
+    linear-gradient(160deg, #fffcf7 0%, #fdf5ef 100%);
+  border: 1px solid rgba(226, 198, 182, 0.6);
+  box-shadow: 0 28px 70px rgba(48, 36, 44, 0.24);
+  text-align: center;
+  animation: cardPopUp 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cardPopUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(154, 134, 142, 0.28);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink-main);
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform 0.2s ease;
+}
+
+.modal-close:hover {
+  transform: rotate(90deg);
+}
+
+.gift-modal-deco {
+  color: #e49b82;
+  font-size: 15px;
+  margin-bottom: 12px;
+}
+
+.gift-modal-en {
+  margin: 0;
+  font-family: var(--font-card);
+  font-size: clamp(22px, 3vw, 27px);
+  font-weight: 600;
+  line-height: 1.42;
+  color: #533e44;
+}
+
+.gift-modal-rule {
+  width: 64px;
+  height: 1px;
+  margin: 18px auto;
+  background: linear-gradient(90deg, transparent, #dfb09d, transparent);
+}
+
+.gift-modal-zh {
+  margin: 0;
+  font-family: var(--font-card);
+  font-size: clamp(16px, 2.3vw, 19px);
+  line-height: 1.75;
+  color: #664e54;
+}
+
+/* ---------- 第二层飞出诗笺：海洋、灯塔、时间与星光 ---------- */
+.letter-sheet {
+  position: relative;
+  width: min(880px, 94vw);
+  height: min(88vh, 840px);
+  display: flex;
+  flex-direction: column;
+  padding: 26px 32px 24px;
+  border-radius: 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(110% 70% at 86% 8%, rgba(255, 240, 195, 0.34), transparent 52%),
+    radial-gradient(95% 65% at 12% 95%, rgba(169, 222, 225, 0.34), transparent 55%),
+    linear-gradient(175deg, #fdfcf8 0%, #f3faf9 58%, #eef5fb 100%);
+  border: 1px solid rgba(173, 209, 214, 0.68);
+  box-shadow:
+    0 32px 84px rgba(20, 38, 54, 0.34),
+    inset 0 0 0 8px rgba(255, 255, 255, 0.55);
+  animation: letterFlyIn 0.52s cubic-bezier(0.18, 0.92, 0.28, 1);
+}
+
+@keyframes letterFlyIn {
+  from {
+    opacity: 0;
+    transform: translateY(72px) scale(0.78) rotate(-2.5deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+.letter-sky-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.72;
+  background-image:
+    radial-gradient(1.7px 1.7px at 14% 12%, #d4b46a 75%, transparent),
+    radial-gradient(1.4px 1.4px at 28% 8%, #9cc7d8 75%, transparent),
+    radial-gradient(2.1px 2.1px at 72% 13%, #e2be71 80%, transparent),
+    radial-gradient(1.5px 1.5px at 56% 9%, #a5ced9 75%, transparent),
+    radial-gradient(1.5px 1.5px at 88% 22%, #dfb96d 75%, transparent),
+    radial-gradient(1.4px 1.4px at 8% 36%, #a6cdd8 70%, transparent);
+}
+
+.letter-lighthouse-deco {
+  position: absolute;
+  top: -6px;
+  right: 27px;
+  width: 96px;
+  height: 112px;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+.lighthouse-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.letter-header {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  min-height: 107px;
+  padding-right: 126px;
+  margin-bottom: 12px;
+}
+
+.letter-header-ornaments {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  margin-bottom: 4px;
+  opacity: .78;
+}
+
+.letter-header-ornaments img { object-fit: contain; }
+.letter-ornament-moon { width: 19px; height: 19px; }
+.letter-ornament-cloud { width: 33px; height: 16px; }
+.letter-ornament-star { width: 10px; height: 10px; }
+.letter-ornament-star--small { width: 6px; height: 6px; }
+
+.letter-title-en {
+  margin: 0;
+  font-family: var(--font-card);
+  font-size: clamp(21px, 2.8vw, 29px);
+  font-weight: 600;
+  line-height: 1.2;
+  color: #365063;
+}
+
+.letter-title-zh {
+  margin: 4px 0 0;
+  font-family: var(--font-card);
+  font-size: clamp(15px, 2vw, 18px);
+  font-weight: 500;
+  color: #537184;
+}
+
+/* ---------- 修复 Flex 滚动并保持上英文、下中文完整可见 ---------- */
+.letter-water-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid rgba(154, 198, 210, 0.36);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.66) 0%,
+    rgba(235, 248, 250, 0.56) 55%,
+    rgba(222, 241, 248, 0.64) 100%
+  );
+  cursor: none;
+}
+
+.water-ripple-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 船底水线严格锚定在指针坐标正下方 */
+.paper-boat-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 72px;
+  height: 48px;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transform: translate3d(-120px, -120px, 0);
+  transition: opacity 0.2s ease;
+  filter: drop-shadow(0 4px 7px rgba(68, 114, 134, 0.22));
+}
+
+.paper-boat-cursor.is-visible {
+  opacity: 1;
+}
+
+/* A direct grab allows vertical boat travel while the letter still scrolls. */
+@media (any-pointer: coarse) {
+  .paper-boat-cursor.is-visible {
+    pointer-events: auto;
+    touch-action: none;
+  }
+}
+
+.paper-boat-cursor img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  transform-origin: 50% 95%;
+  animation: boatBob 2.6s ease-in-out infinite;
+}
+
+@keyframes boatBob {
+  0%, 100% { transform: rotate(-1.2deg); }
+  50% { transform: rotate(1.2deg); }
+}
+
+.letter-scroll-body {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 26px 26px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(130, 178, 194, 0.45) transparent;
+}
+
+.letter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.letter-stanza {
+  margin: 0;
+}
+
+.letter-block--en .letter-stanza-text {
+  font-family: var(--font-card);
+  font-size: clamp(15.5px, 1.55vw, 17.5px);
+  line-height: 1.56;
+  color: #314b5e;
+  letter-spacing: 0.01em;
+}
+
+.letter-block--zh .letter-stanza-text {
+  font-family: var(--font-card);
+  font-size: clamp(14px, 1.45vw, 15.5px);
+  line-height: 1.76;
+  color: #3c586a;
+}
+
+.letter-poet-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: #7097a8;
+  text-align: right;
+}
+
+.letter-wave-divider {
+  margin: 14px 0;
+  text-align: center;
+  color: #82b2c4;
+  letter-spacing: 0.45em;
+  font-size: 13px;
+}
+
+.wave-token {
+  display: inline-block;
+  position: relative;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+/* ---------- 第三层竖版 4:3 相框大图预览 ---------- */
+.paper-modal--photo {
+  width: min(390px, 90vw);
+  padding: 28px 26px 26px;
+}
+
+.photo-frame-preview {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  border: 10px solid #ffffff;
+  box-shadow: 0 12px 28px rgba(96, 78, 108, 0.14);
+  background: linear-gradient(150deg, #fcf9fe, #f3ecf8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.photo-frame-preview::after {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border: 1px solid rgba(176, 152, 192, 0.25);
+  pointer-events: none;
+}
+
+.photo-frame-preview img {
+  width: calc(100% - 32px);
+  height: calc(100% - 32px);
+  object-fit: contain;
+}
+
+.photo-empty-slit {
+  width: 58%;
+  height: 62%;
+  border: 1.5px dashed rgba(174, 150, 190, 0.45);
+  border-radius: 6px;
+}
+
+.photo-modal-caption {
+  margin: 14px 0 0;
+  font-family: var(--font-card);
+  font-size: 15px;
+  color: var(--ink-main);
+}
+
+@media (max-width: 720px) {
+  .gesture-whisper {
+    top: 12px;
+    font-size: 11px;
+    max-width: 92vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .letter-sheet {
+    padding: 18px 14px 16px;
+    height: 90vh;
+  }
+
+  .letter-header {
+    min-height: 79px;
+    padding-right: 79px;
+  }
+
+  .letter-lighthouse-deco {
+    width: 68px;
+    height: 80px;
+    right: 7px;
+  }
+
+  .letter-scroll-body {
+    padding: 14px 14px 20px;
+  }
+}
+
+.butterfly-hover { cursor: pointer; }
+.voucher-paper {
+  width: min(90vw, 440px);
+  padding: 3rem 2rem;
+  text-align: center;
+  color: #754c57;
+  background: #fff8f0;
+  border: 4px double #c995a3;
+}
+.voucher-paper h2 { font-size: 2rem; }
+.voucher-paper span { display: block; margin-top: 0.4em; font-size: 0.75em; }
+.tool-circle:disabled { opacity: .35; cursor: default; }
+.canvas-stage.page-edge { cursor: ns-resize; }
+@media (max-width: 420px) {
+  .floating-tools { gap: 3px; }
+  .tool-circle { min-width: 28px; width: 28px; height: 28px; }
+  .tool-pill { padding-inline: 6px; }
+}
+.letter-poet-tag[hidden] { display: none; }
