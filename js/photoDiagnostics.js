@@ -109,6 +109,7 @@ export function createPhotoDiagnostics(config) {
           error: event === "error" ? "浏览器 img error 事件未提供底层错误详情" : null,
         };
         if (event === "error") record.diagnosis = "预览图片请求或解码失败";
+        if (event === "load") record.diagnosis = null;
         render();
       };
       img.addEventListener("load", () => update("load"), { once: true });

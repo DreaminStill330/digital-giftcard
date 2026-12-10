@@ -1,4 +1,4 @@
-import { installTextureDiagnostics, reportImageError, setManagedImage } from "./imageResources.js";
+import { collectImageGroup, installTextureDiagnostics, reportImageError, setManagedImage } from "./imageResources.js";
 import { createPhotoDiagnostics } from "./photoDiagnostics.js";
 import * as THREE from "three";
 import { CARD_CONFIG } from "../config.js";
@@ -17,21 +17,33 @@ function bootstrap() {
   const { scene, camera, renderer, controls, updateAtmosphere } =
     createStudioScene(stageEl);
   const textureDiagnostics = installTextureDiagnostics(renderer);
-  for (const image of document.querySelectorAll("img[data-image-resource]")) {
-    const path = image.dataset.imageResource;
-    setManagedImage(path, image).catch(error => reportImageError(path, "DOM image", error));
-  }
-
-  const card = createCardCore();
+  const coverImages = collectImageGroup(createCardCore);
+  const card = coverImages.value;
   scene.add(card.root);
 
-  const layer1 = createLayer1Cake();
-  const layer2 = createLayer2Harbor();
-  const layer3 = createLayer3Carousel(CARD_CONFIG, photoDebug);
+  const cakeImages = collectImageGroup(createLayer1Cake);
+  const harborImages = collectImageGroup(() => {
+    for (const element of document.querySelectorAll("img[data-image-resource]")) {
+      setManagedImage(element.dataset.imageResource, element);
+    }
+    return createLayer2Harbor();
+  });
+  const carouselImages = collectImageGroup(() => createLayer3Carousel(CARD_CONFIG, photoDebug));
+  const layer1 = cakeImages.value;
+  const layer2 = harborImages.value;
+  const layer3 = carouselImages.value;
   card.stageAnchor.add(layer1.root, layer2.root, layer3.root);
+  const pageImages = [coverImages, cakeImages, harborImages, carouselImages];
 
-  const giftBox = createGiftBoxEasterEgg(CARD_CONFIG, card);
+  const giftImages = collectImageGroup(() => createGiftBoxEasterEgg(CARD_CONFIG, card));
+  const giftBox = giftImages.value;
   scene.add(giftBox.root, giftBox.world);
+
+  // Prepare visible artwork first; give the first turn a head start once the
+  // cover sources settle. Later scenes are prepared one page ahead.
+  const coverReady = coverImages.prepare(10);
+  giftImages.prepare(5);
+  coverReady.then(() => cakeImages.prepare(1));
 
   const boatLetter = createBoatLetterController(CARD_CONFIG);
 
@@ -46,7 +58,8 @@ function bootstrap() {
   document.getElementById("gift-card-zh").textContent = CARD_CONFIG.giftBox.zh;
 
   const voucherModal = document.getElementById("voucher-modal");
-  const printer = createVoucherPrinter(scene, giftBox.root);
+  const printerImages = collectImageGroup(() => createVoucherPrinter(scene, giftBox.root));
+  const printer = printerImages.value;
 
   function showVoucher() {
     if (printer.state === "cardResting") voucherModal.classList.remove("hidden");
@@ -59,6 +72,7 @@ function bootstrap() {
   const photoModalCaption = document.getElementById("photo-modal-caption");
 
   let letterTimer;
+  let cancelPhotoPreview;
   let photoMouse = null;
   let hoveredFacet = null;
   let hoverStarted = 0;
@@ -89,6 +103,8 @@ function bootstrap() {
   function setLayer(layerIdx) {
     if (layerIdx !== 2) closeLetterView();
     currentLayer = Math.max(0, Math.min(3, layerIdx));
+    pageImages[currentLayer].prepare(10);
+    if (currentLayer > 0) pageImages[currentLayer + 1]?.prepare(1);
     const isOpen = currentLayer > 0;
     previousPage.disabled = !isOpen;
     nextPage.disabled = currentLayer === 3;
@@ -160,6 +176,8 @@ function bootstrap() {
   function openPhotoModal(facetIdx, photoClick) {
     const facet = CARD_CONFIG.layer3.facets[facetIdx];
     if (!facet) return;
+    cancelPhotoPreview?.();
+    cancelPhotoPreview = undefined;
     photoFramePreview.innerHTML = "";
     photoFramePreview.style.borderColor = facet.color;
 
@@ -168,7 +186,7 @@ function bootstrap() {
       if (photoClick) photoDebug.preview(photoClick, "img", img);
       img.alt = facet.caption || "";
       photoFramePreview.appendChild(img);
-      setManagedImage(facet.photoUrl, img).catch(error => {
+      cancelPhotoPreview = setManagedImage(facet.photoUrl, img, error => {
         reportImageError(facet.photoUrl, "preview", error);
         if (img.isConnected) img.dispatchEvent(new Event("error"));
       });
@@ -198,6 +216,8 @@ function bootstrap() {
 
   function closePhotoModal() {
     if (photoModal.classList.contains("hidden")) return;
+    cancelPhotoPreview?.();
+    cancelPhotoPreview = undefined;
     photoModal.classList.add("hidden");
     layer3.setPreviewOpen(false);
     suppressPhotoHover = photoFacetAtPointer() !== null;
@@ -206,6 +226,8 @@ function bootstrap() {
   }
 
   document.getElementById("gift-view-btn").addEventListener("click", () => {
+    giftImages.prepare(10);
+    giftBox.prepareContents(1);
     giftFocused = true;
     whisperEl.classList.add("is-faded");
     homeBtn.classList.remove("hidden");
@@ -399,12 +421,15 @@ function bootstrap() {
           turnForward();
         }
       } else if (data.action === "giftHeart") {
+        printerImages.prepare(10);
         if (printer.start(pointerState.hit.point, camera)) {
           focusCamera([4.28, 3.92, 6.85], [3.88, .20, 2.96]);
         }
       } else if (data.action === "openPrintedVoucher") {
         showVoucher();
       } else if (["giftRibbon", "giftLid", "giftWall", "chaseButterfly"].includes(data.action)) {
+        giftImages.prepare(10);
+        if (data.action === "giftWall") printerImages.prepare(1);
         const view = giftBox.interact(data.action, clock.elapsedTime);
         if (view) {
           giftFocused = true;

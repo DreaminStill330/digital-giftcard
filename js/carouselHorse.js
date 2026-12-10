@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyImageTexture, loadImage, reportImageError, trackImageTexture } from "./imageResources.js";
+import { applyImageTexture, reportImageError, subscribeImage, trackImageTexture } from "./imageResources.js";
 import { markReference, placeReference } from "./referenceArt.js";
 
 const paints = [
@@ -13,10 +13,17 @@ export function carouselHorse(parent, index) {
   markReference(horse,{action:"selectFacet",facetIndex:index});
   const path = "assets/ornate/horse.png";
   const materials = new Set(horse.children.map(part => part.material));
-  const cancel = material => () => materials.delete(material);
-  const listeners = [...materials].map(material => [material, cancel(material)]);
-  for (const [material, dispose] of listeners) material.addEventListener("dispose", dispose);
-  loadImage(path).then(image => {
+  const listeners = [...materials].map(material => {
+    const dispose = () => {
+      material.removeEventListener("dispose", dispose);
+      materials.delete(material);
+      if (!materials.size) unsubscribe();
+    };
+    material.addEventListener("dispose", dispose);
+    return [material, dispose];
+  });
+  const unsubscribe = subscribeImage(path, image => {
+    for (const [material, dispose] of listeners) material.removeEventListener("dispose", dispose);
     if (!materials.size) return;
     const canvas = document.createElement("canvas");
     canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
@@ -58,8 +65,6 @@ export function carouselHorse(parent, index) {
     texture.anisotropy = 4;
     trackImageTexture(path, texture, `horse tint ${index + 1}`, { owned: true });
     for (const material of materials) applyImageTexture(material, texture);
-  }).catch(error => reportImageError(path, "canvas texture", error)).finally(() => {
-    for (const [material, dispose] of listeners) material.removeEventListener("dispose", dispose);
-  });
+  }, error => reportImageError(path, "canvas texture", error));
   return horse;
 }

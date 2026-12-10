@@ -1,3 +1,4 @@
+import { collectImageGroup } from "./imageResources.js";
 import { wingPaper } from "./giftPalette.js";
 import { createGiftStory } from "./giftStory.js";
 import * as THREE from "three";
@@ -329,7 +330,7 @@ export function createGiftBoxEasterEgg(config, card) {
   noteCard.userData = { action: "openGiftNote" };
   insideGroup.add(noteCard);
 
-  const display = [
+  const animalImages = collectImageGroup(() => [
     ["dog", .625 * 940 / 853, .625, -.40, .29, -.24, .13],
     ["rabbit", .72 * 643 / 940, .72, .37, .32, -.24, -.07],
     ["pig", .72 * 816 / 889, .72, -.37, .31, .40, .12],
@@ -338,7 +339,8 @@ export function createGiftBoxEasterEgg(config, card) {
     const figure = placeReference(insideGroup, asset, width, height, x, y, z, { thickness: .020 });
     figure.rotation.set(-1.05, 0, roll, "YXZ");
     return figure;
-  });
+  }));
+  const display = animalImages.value;
 
   // 暖黄灯串：贴合盒内四周，温柔缠绕在小卡片和小动物旁边（非高架平台）
   const lights = new THREE.Group();
@@ -393,10 +395,15 @@ export function createGiftBoxEasterEgg(config, card) {
   fairyLight.position.set(0, 0.72, 0.1);
   insideGroup.add(fairyLight);
 
-  const story = createGiftStory({
+  const storyImages = collectImageGroup(() => createGiftStory({
     root, card, lid: lidGroup, lidLining, bottom, liner: cushion, filler, walls, display, note: noteCard, lights,
     ribbon: ribbons.map((mesh) => ({ mesh, scale: mesh.scale.clone(), bow: mesh === bowGroup })),
-  });
+  }));
+  const story = storyImages.value;
+  const prepareContents = priority => {
+    animalImages.prepare(priority);
+    storyImages.prepare(priority);
+  };
   let openAnim = 0;
   const update = (dt, elapsed, hovered) => {
     story.update(dt, hovered);
@@ -410,7 +417,11 @@ export function createGiftBoxEasterEgg(config, card) {
     root,
     world: story.world,
     butterfly: story.butterfly,
-    interact: story.interact,
+    prepareContents,
+    interact(action) {
+      if (action === "giftRibbon" || action === "giftLid") prepareContents(10);
+      return story.interact(action);
+    },
     getHeartPosition: story.getHeartPosition,
     update,
   };

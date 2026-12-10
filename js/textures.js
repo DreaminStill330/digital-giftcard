@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyImageTexture, loadImage, reportImageError, trackImageTexture, whenMaterialAlive } from "./imageResources.js";
+import { applyImageTexture, reportImageError, subscribeMaterialImage, trackImageTexture } from "./imageResources.js";
 
 const paperCache = new Map();
 const bumpCache = new Map();
@@ -349,13 +349,16 @@ export function createPhotoSlotMaterial(index, facetCfg, photoDebug) {
     tex.onUpdate = () => photoDebug.texture(index, { uploadedVersion: tex.version });
   }
   const material = new THREE.MeshStandardMaterial({ map: tex, roughness: .9 });
+  const disposePlaceholder = () => {
+    material.removeEventListener("dispose", disposePlaceholder);
+    tex.dispose();
+  };
+  material.addEventListener("dispose", disposePlaceholder);
   const path = facetCfg.photoUrl;
   if (path) {
     photoDebug?.texture(index, { request: "等待" });
-    whenMaterialAlive(material, async alive => {
-      const img = await loadImage(path);
-      if (!alive()) return;
-      photoDebug?.texture(index, { request: "load", naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight });
+    subscribeMaterialImage(path, material, img => {
+      photoDebug?.texture(index, { request: "load", loadError: null, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight });
       const photoCanvas = document.createElement("canvas");
       photoCanvas.width = w;
       photoCanvas.height = h;
@@ -371,9 +374,9 @@ export function createPhotoSlotMaterial(index, facetCfg, photoDebug) {
       photo.anisotropy = tex.anisotropy;
       photo.onUpdate = tex.onUpdate && (() => photoDebug.texture(index, { uploadedVersion: photo.version }));
       applyImageTexture(material, trackImageTexture(path, photo, `photo ${index + 1}`, { owned: true }));
-      tex.dispose();
+      disposePlaceholder();
       photoDebug?.texture(index, { drawn: true, updated: true, version: photo.version });
-    }).catch(error => {
+    }, error => {
       photoDebug?.texture(index, { request: "error", loadError: error.message });
       reportImageError(path, "canvas texture", error);
     });

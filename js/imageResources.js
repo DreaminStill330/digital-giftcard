@@ -16,89 +16,243 @@ function failure(stage, message) {
   return Object.assign(new Error(message), { stage });
 }
 
-async function download(url, attempt) {
+const downloadBudget = 40000;
+const decodeBudget = 15000;
+const loadBudget = 115000;
+const concurrentLoads = 4;
+const subscriptions = new Map();
+const jobs = new Map();
+const queue = [];
+let activeLoads = 0;
+let backgroundLoads = 0;
+let imageGroup;
+
+// Scene construction stays synchronous while its image requests remain parked.
+export function collectImageGroup(build) {
+  const previous = imageGroup;
+  const starters = new Set();
+  imageGroup = starters;
+  try {
+    const value = build();
+    return { value, prepare(priority = 0) {
+      return Promise.allSettled([...starters].map(start => start(priority)));
+    } };
+  } finally {
+    imageGroup = previous;
+  }
+}
+
+function drainQueue() {
+  queue.sort((a, b) => b.job.priority - a.job.priority);
+  while (queue.length && activeLoads < concurrentLoads) {
+    const background = queue[0].job.priority <= 1;
+    if (background && backgroundLoads >= 2) return;
+    const { run, resolve, reject, expires } = queue.shift();
+    clearTimeout(expires);
+    activeLoads++;
+    if (background) backgroundLoads++;
+    run().then(resolve, reject).finally(() => {
+      activeLoads--;
+      if (background) backgroundLoads--;
+      drainQueue();
+    });
+  }
+}
+
+async function download(url, attempt, deadline) {
   const controller = new AbortController();
-  let stage = "network";
+  const start = performance.now();
+  let timer;
   let objectURL;
   let decoded = false;
-  const timer = setTimeout(() => controller.abort(), 20000);
+  let stage = "download";
+  const budget = limit => Math.min(limit, deadline - performance.now());
   try {
+    const allotted = budget(downloadBudget);
+    if (allotted <= 0) throw failure("overall-timeout", "Image load budget exhausted");
+    timer = setTimeout(() => controller.abort(), allotted);
     const response = await fetch(url, {
       signal: controller.signal,
       cache: attempt.retry ? "reload" : "default",
     });
     attempt.http = response.status;
+    attempt.headersMs = Math.round(performance.now() - start);
     if (!response.ok) throw failure("http", `HTTP ${response.status}`);
     const blob = await response.blob();
-    attempt.state = "downloaded";
+    clearTimeout(timer);
+    attempt.downloadMs = Math.round(performance.now() - start);
     attempt.bytes = blob.size;
+    attempt.state = "downloaded";
     stage = "decode";
     const image = new Image();
     objectURL = URL.createObjectURL(blob);
-    await new Promise((resolve, reject) => {
-      const abort = () => reject(failure("timeout", "Image decoding timed out"));
-      controller.signal.addEventListener("abort", abort, { once: true });
-      let decoding;
-      if (typeof image.decode === "function") {
-        image.src = objectURL;
-        decoding = image.decode();
-      } else {
-        decoding = new Promise((loaded, failed) => {
-          image.onload = loaded;
-          image.onerror = failed;
+    const decodeStart = performance.now();
+    try {
+      const allotted = budget(decodeBudget);
+      if (allotted <= 0) throw failure("overall-timeout", "Image load budget exhausted before decoding");
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(failure("decode-timeout", "Image decoding timed out")), allotted);
+        if (typeof image.decode === "function") {
           image.src = objectURL;
-        });
-      }
-      decoding.then(resolve, reject).finally(() => controller.signal.removeEventListener("abort", abort));
-    });
+          image.decode().then(resolve, reject);
+        } else {
+          image.onload = resolve;
+          image.onerror = reject;
+          image.src = objectURL;
+        }
+      });
+    } finally {
+      attempt.decodeMs = Math.round(performance.now() - decodeStart);
+    }
     if (!image.naturalWidth || !image.naturalHeight) throw failure("decode", "Empty image");
     attempt.state = "decoded";
     attempt.size = [image.naturalWidth, image.naturalHeight];
     decoded = true;
     return image;
   } catch (error) {
-    const category = controller.signal.aborted ? "timeout" : error?.stage || stage;
+    const category = controller.signal.aborted ? "download-timeout" : error?.stage || stage;
     throw failure(category, error?.message || String(error));
   } finally {
     clearTimeout(timer);
-    // Keep successful source URLs alive with the page cache for DOM reuse
-    // and for WebGL to read the original image again after context restoration.
+    if (!("downloadMs" in attempt)) attempt.downloadMs = Math.round(performance.now() - start);
     if (objectURL && !decoded) URL.revokeObjectURL(objectURL);
   }
 }
 
-export function loadImage(path) {
+export function loadImage(path, priority = 0) {
   const url = imageURL(path);
+  const current = jobs.get(url);
+  if (current && priority > current.priority) {
+    current.priority = priority;
+    drainQueue();
+  }
   if (images.has(url)) return images.get(url);
   const record = records.get(url) || { url, name: path, attempts: [], textures: [] };
   records.set(url, record);
+  record.status = "loading";
+  const job = { priority, deadline: 0 };
+  jobs.set(url, job);
   const pending = (async () => {
     for (let retry = 0; ; retry++) {
-      const attempt = { state: "requesting", retry };
+      const queued = performance.now();
+      const attempt = { state: "queued", retry };
       record.attempts.push(attempt);
-      const start = performance.now();
       try {
-        return await download(url, attempt);
+        const image = await new Promise((resolve, reject) => {
+          const task = { job, resolve, reject, run: async () => {
+            const start = performance.now();
+            if (!job.deadline) job.deadline = start + loadBudget;
+            attempt.queueMs = Math.round(start - queued);
+            attempt.state = "requesting";
+            try {
+              return await download(url, attempt, job.deadline);
+            } finally {
+              attempt.ms = Math.round(performance.now() - start);
+            }
+          } };
+          if (job.deadline) {
+            task.expires = setTimeout(() => {
+              const index = queue.indexOf(task);
+              if (index < 0) return;
+              queue.splice(index, 1);
+              attempt.queueMs = Math.round(performance.now() - queued);
+              reject(failure("overall-timeout", "Image load budget expired in the retry queue"));
+            }, Math.max(0, job.deadline - performance.now()));
+          }
+          queue.push(task);
+          drainQueue();
+        });
+        record.status = "decoded";
+        delete record.errors;
+        for (const notify of [...(subscriptions.get(url) || [])]) notify(image);
+        return image;
       } catch (error) {
         Object.assign(attempt, { state: "failed", reason: error.message, stage: error.stage });
         console.warn("[image resource]", url, attempt);
-        if (retry === 2 || attempt.http === 404 || attempt.http === 410) throw error;
-      } finally {
-        attempt.ms = Math.round(performance.now() - start);
+        const clientFailure = attempt.http >= 400 && attempt.http < 500 &&
+          attempt.http !== 408 && attempt.http !== 429;
+        if (retry === 2 || clientFailure || error.stage === "overall-timeout") throw error;
       }
-      await new Promise(resolve => setTimeout(resolve, 350 * 2 ** retry));
+      await new Promise(resolve => setTimeout(resolve, 750 * 2 ** retry));
     }
   })();
   images.set(url, pending);
-  pending.catch(() => {
+  pending.then(() => jobs.delete(url), () => {
+    jobs.delete(url);
     if (images.get(url) === pending) images.delete(url);
+    record.status = "failed";
   });
   return pending;
 }
 
-export async function setManagedImage(path, element) {
-  const image = await loadImage(path);
-  if (element.isConnected) element.src = image.src;
+export function subscribeImage(path, use, onError = error => reportImageError(path, "image", error)) {
+  const url = imageURL(path);
+  const group = imageGroup;
+  let listeners = subscriptions.get(url);
+  if (!listeners) subscriptions.set(url, listeners = new Set());
+  let active = true;
+  let requested = false;
+  let notified = false;
+  let observed;
+  const cancel = () => {
+    if (!active) return;
+    active = false;
+    group?.delete(start);
+    listeners.delete(notify);
+    if (!listeners.size) subscriptions.delete(url);
+    if (requested) window.removeEventListener("online", startOnReconnect);
+  };
+  const notify = image => {
+    if (!active || notified) return;
+    notified = true;
+    Promise.resolve().then(() => {
+      if (active) return use(image);
+    }).catch(error => {
+      if (active) onError(error);
+    }).finally(cancel);
+  };
+  const startOnReconnect = () => start();
+  const start = (priority = 0) => {
+    if (!active) return;
+    if (!requested) window.addEventListener("online", startOnReconnect);
+    requested = true;
+    const pending = loadImage(path, priority);
+    if (pending === observed) return pending;
+    observed = pending;
+    pending.then(notify, error => {
+      if (active) onError(error);
+    });
+    return pending;
+  };
+  listeners.add(notify);
+  if (group) group.add(start);
+  else start();
+  return cancel;
+}
+
+export function subscribeMaterialImage(path, material, use, onError) {
+  let alive = true;
+  const dispose = () => {
+    alive = false;
+    if (bindings.get(material) === dispose) bindings.delete(material);
+    cancel();
+    material.removeEventListener("dispose", dispose);
+  };
+  const cancel = subscribeImage(path, async image => {
+    try {
+      await use(image, () => alive);
+    } finally {
+      material.removeEventListener("dispose", dispose);
+    }
+  }, onError);
+  material.addEventListener("dispose", dispose);
+  return dispose;
+}
+
+export function setManagedImage(path, element, onError) {
+  return subscribeImage(path, image => {
+    if (element.isConnected) element.src = image.src;
+  }, onError);
 }
 
 export function trackImageTexture(path, texture, label, { owned = false } = {}) {
@@ -127,24 +281,18 @@ export function reportImageError(path, stage, error) {
   console.error("[image resource]", url, entry);
 }
 
-function imageTexture(path) {
+function imageTexture(path, image) {
   const url = imageURL(path);
   if (textures.has(url)) return textures.get(url);
-  const pending = loadImage(path).then(image => {
-    const texture = new THREE.Texture(image);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    texture.needsUpdate = true;
-    texture.addEventListener("dispose", () => {
-      if (textures.get(url) === pending) textures.delete(url);
-    });
-    return trackImageTexture(path, texture, "artwork");
+  const texture = new THREE.Texture(image);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  texture.addEventListener("dispose", () => {
+    if (textures.get(url) === texture) textures.delete(url);
   });
-  textures.set(url, pending);
-  pending.catch(() => {
-    if (textures.get(url) === pending) textures.delete(url);
-  });
-  return pending;
+  textures.set(url, trackImageTexture(path, texture, "artwork"));
+  return texture;
 }
 
 function releaseMaterialTexture(material) {
@@ -163,6 +311,7 @@ function onMaterialDispose(event) {
 
 export function applyImageTexture(material, texture) {
   if (materialTextures.get(material) === texture) return;
+  bindings.get(material)?.();
   releaseMaterialTexture(material);
   material.map = texture;
   material.visible = true;
@@ -173,27 +322,15 @@ export function applyImageTexture(material, texture) {
 }
 
 export function bindImage(material, path) {
-  const token = {};
-  bindings.set(material, token);
+  bindings.get(material)?.();
+  const previousMap = material.map;
   material.visible = false;
-  const cancel = () => bindings.delete(material);
-  material.addEventListener("dispose", cancel);
-  imageTexture(path).then(texture => {
-    if (bindings.get(material) === token && !material.map) applyImageTexture(material, texture);
-  }).catch(error => reportImageError(path, "texture", error)).finally(() => {
-    material.removeEventListener("dispose", cancel);
-    if (bindings.get(material) === token) bindings.delete(material);
+  const cancel = subscribeMaterialImage(path, material, image => {
+    if (bindings.get(material) === cancel) bindings.delete(material);
+    if (material.map === previousMap) applyImageTexture(material, imageTexture(path, image));
   });
+  bindings.set(material, cancel);
   return material;
-}
-
-export function whenMaterialAlive(material, task) {
-  let alive = true;
-  const dispose = () => { alive = false; };
-  material.addEventListener("dispose", dispose);
-  return Promise.resolve().then(() => task(() => alive)).finally(() => {
-    material.removeEventListener("dispose", dispose);
-  });
 }
 
 export function installTextureDiagnostics(renderer) {
@@ -221,6 +358,7 @@ export function installTextureDiagnostics(renderer) {
     });
   };
   if (enabled) {
+    window.giftRetryImage = path => loadImage(path, 10).then(() => undefined);
     window.giftTextureDiagnostics = () => ({
       images: structuredClone([...records.values()]),
       gpu: structuredClone(gpuEvents),

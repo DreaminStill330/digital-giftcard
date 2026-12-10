@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyImageTexture, loadImage, reportImageError, trackImageTexture, whenMaterialAlive } from "./imageResources.js";
+import { applyImageTexture, reportImageError, subscribeMaterialImage, trackImageTexture } from "./imageResources.js";
 import { referenceMaterial } from "./referenceArt.js";
 import {
   createCutPaperMesh,
@@ -10,9 +10,7 @@ import {
 
 function coverTypography(material) {
   const path = "assets/reference/cover-lettering-base.webp";
-  whenMaterialAlive(material, async alive => {
-    const art = await loadImage(path);
-    if (!alive()) return;
+  subscribeMaterialImage(path, material, async (art, alive) => {
     const canvas = document.createElement("canvas");
     canvas.width = art.naturalWidth;
     canvas.height = art.naturalHeight;
@@ -53,7 +51,7 @@ function coverTypography(material) {
     } catch (error) {
       reportImageError(path, "cover typography", error);
     }
-  }).catch(error => reportImageError(path, "canvas texture", error));
+  }, error => reportImageError(path, "canvas texture", error));
 }
 
 /**
