@@ -1,3 +1,5 @@
+import { installTextureDiagnostics, reportImageError, setManagedImage } from "./imageResources.js";
+import { createPhotoDiagnostics } from "./photoDiagnostics.js";
 import * as THREE from "three";
 import { CARD_CONFIG } from "../config.js";
 import { createStudioScene } from "./sceneBuilder.js";
@@ -10,16 +12,22 @@ import { createVoucherPrinter } from "./voucherPrinter.js";
 import { createBoatLetterController } from "./boatLetter.js";
 
 function bootstrap() {
+  const photoDebug = createPhotoDiagnostics(CARD_CONFIG);
   const stageEl = document.getElementById("canvas-stage");
   const { scene, camera, renderer, controls, updateAtmosphere } =
     createStudioScene(stageEl);
+  const textureDiagnostics = installTextureDiagnostics(renderer);
+  for (const image of document.querySelectorAll("img[data-image-resource]")) {
+    const path = image.dataset.imageResource;
+    setManagedImage(path, image).catch(error => reportImageError(path, "DOM image", error));
+  }
 
   const card = createCardCore();
   scene.add(card.root);
 
   const layer1 = createLayer1Cake();
   const layer2 = createLayer2Harbor();
-  const layer3 = createLayer3Carousel(CARD_CONFIG);
+  const layer3 = createLayer3Carousel(CARD_CONFIG, photoDebug);
   card.stageAnchor.add(layer1.root, layer2.root, layer3.root);
 
   const giftBox = createGiftBoxEasterEgg(CARD_CONFIG, card);
@@ -149,7 +157,7 @@ function bootstrap() {
     layer2.setLetterFlyOut(false);
   }
 
-  function openPhotoModal(facetIdx) {
+  function openPhotoModal(facetIdx, photoClick) {
     const facet = CARD_CONFIG.layer3.facets[facetIdx];
     if (!facet) return;
     photoFramePreview.innerHTML = "";
@@ -157,12 +165,17 @@ function bootstrap() {
 
     if (facet.photoUrl) {
       const img = document.createElement("img");
-      img.src = facet.photoUrl;
+      if (photoClick) photoDebug.preview(photoClick, "img", img);
       img.alt = facet.caption || "";
       photoFramePreview.appendChild(img);
+      setManagedImage(facet.photoUrl, img).catch(error => {
+        reportImageError(facet.photoUrl, "preview", error);
+        if (img.isConnected) img.dispatchEvent(new Event("error"));
+      });
     } else {
       const slit = document.createElement("div");
       slit.className = "photo-empty-slit";
+      if (photoClick) photoDebug.preview(photoClick, "photo-empty-slit");
       photoFramePreview.appendChild(slit);
     }
 
@@ -406,7 +419,8 @@ function bootstrap() {
       } else if (data.action === "openLetter") {
         openLetterView();
       } else if (data.action === "selectFacet") {
-        openPhotoModal(data.facetIndex);
+        const photoClick = photoDebug?.click(pointerState.hit.object);
+        openPhotoModal(data.facetIndex, photoClick);
       }
     }
     clearPointer();
@@ -443,6 +457,8 @@ function bootstrap() {
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
 
+    if (textureDiagnostics.lost) return;
+
     if (camAnim) {
       camAnim.progress = Math.min(1, camAnim.progress + dt * 2.4);
       const ease = 1 - Math.pow(1 - camAnim.progress, 3);
@@ -472,6 +488,7 @@ function bootstrap() {
 
     printer.update(dt);
     renderer.render(scene, camera);
+    textureDiagnostics.afterRender();
   }
 
   animate();

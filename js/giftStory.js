@@ -223,6 +223,7 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
       old.traverse((obj) => {
         obj.geometry?.dispose();
         if (obj.material) for (const mat of [].concat(obj.material)) materials.add(mat);
+        if (obj.customDepthMaterial) materials.add(obj.customDepthMaterial);
       });
       materials.forEach((mat) => mat.dispose());
     }

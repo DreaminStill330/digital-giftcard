@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyImageTexture, loadImage, reportImageError, trackImageTexture } from "./imageResources.js";
 import { markReference, placeReference } from "./referenceArt.js";
 
 const paints = [
@@ -10,12 +11,14 @@ const paints = [
 export function carouselHorse(parent, index) {
   const horse=placeReference(parent,"ornate/horse",1.12,1.12*1199/1312,-.12,.39,.125,{thickness:.035});
   markReference(horse,{action:"selectFacet",facetIndex:index});
-  const canvas=document.createElement("canvas");
-  const texture=new THREE.CanvasTexture(canvas);
-  texture.colorSpace=THREE.SRGBColorSpace;
-  texture.anisotropy=4;
-  const image=new Image();
-  image.onload=()=>{
+  const path = "assets/ornate/horse.png";
+  const materials = new Set(horse.children.map(part => part.material));
+  const cancel = material => () => materials.delete(material);
+  const listeners = [...materials].map(material => [material, cancel(material)]);
+  for (const [material, dispose] of listeners) material.addEventListener("dispose", dispose);
+  loadImage(path).then(image => {
+    if (!materials.size) return;
+    const canvas = document.createElement("canvas");
     canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
     const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
@@ -50,11 +53,13 @@ export function carouselHorse(parent, index) {
       for(let c=0;c<3;c++)data[i+c]=base[c]*(1-mix)+(tones[kind][c]+(shade-anchor)*.87)*mix;
     }
     ctx.putImageData(pixels,0,0);
-    texture.needsUpdate=true;
-    horse.traverse(part=>{
-      if(part.isMesh){part.material.map=texture;part.material.needsUpdate=true;}
-    });
-  };
-  image.src=new URL("../assets/ornate/horse.png",import.meta.url).href;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    trackImageTexture(path, texture, `horse tint ${index + 1}`, { owned: true });
+    for (const material of materials) applyImageTexture(material, texture);
+  }).catch(error => reportImageError(path, "canvas texture", error)).finally(() => {
+    for (const [material, dispose] of listeners) material.removeEventListener("dispose", dispose);
+  });
   return horse;
 }

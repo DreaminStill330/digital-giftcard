@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applyImageTexture, loadImage, reportImageError, trackImageTexture, whenMaterialAlive } from "./imageResources.js";
 
 const paperCache = new Map();
 const bumpCache = new Map();
@@ -289,7 +290,7 @@ export function createCardTextTexture({
 /**
  * 竖版 4:3 (3:4) 纸艺相框贴图：空置时保留纯净纸艺相框角缝，不显示任何多余说明文字
  */
-export function createPhotoSlotTexture(index, facetCfg) {
+export function createPhotoSlotMaterial(index, facetCfg, photoDebug) {
   const w = 480;
   const h = 640; // 竖版 4:3
   const canvas = document.createElement("canvas");
@@ -343,22 +344,42 @@ export function createPhotoSlotTexture(index, facetCfg) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
 
-  if (facetCfg.photoUrl) {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      ctx.fillStyle = "#FFFDFB";
-      ctx.fillRect(0, 0, w, h);
+  if (photoDebug) {
+    photoDebug.texture(index, { created: true, version: tex.version });
+    tex.onUpdate = () => photoDebug.texture(index, { uploadedVersion: tex.version });
+  }
+  const material = new THREE.MeshStandardMaterial({ map: tex, roughness: .9 });
+  const path = facetCfg.photoUrl;
+  if (path) {
+    photoDebug?.texture(index, { request: "等待" });
+    whenMaterialAlive(material, async alive => {
+      const img = await loadImage(path);
+      if (!alive()) return;
+      photoDebug?.texture(index, { request: "load", naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight });
+      const photoCanvas = document.createElement("canvas");
+      photoCanvas.width = w;
+      photoCanvas.height = h;
+      const photoContext = photoCanvas.getContext("2d");
+      photoContext.fillStyle = "#FFFDFB";
+      photoContext.fillRect(0, 0, w, h);
       const scale = Math.min((w * .90) / img.naturalWidth, (h * .90) / img.naturalHeight);
       const width = img.naturalWidth * scale;
       const height = img.naturalHeight * scale;
-        ctx.drawImage(img, (w - width) / 2, (h - height) / 2, width, height);
-      tex.needsUpdate = true;
-    };
-    img.src = facetCfg.photoUrl;
+      photoContext.drawImage(img, (w - width) / 2, (h - height) / 2, width, height);
+      const photo = new THREE.CanvasTexture(photoCanvas);
+      photo.colorSpace = tex.colorSpace;
+      photo.anisotropy = tex.anisotropy;
+      photo.onUpdate = tex.onUpdate && (() => photoDebug.texture(index, { uploadedVersion: photo.version }));
+      applyImageTexture(material, trackImageTexture(path, photo, `photo ${index + 1}`, { owned: true }));
+      tex.dispose();
+      photoDebug?.texture(index, { drawn: true, updated: true, version: photo.version });
+    }).catch(error => {
+      photoDebug?.texture(index, { request: "error", loadError: error.message });
+      reportImageError(path, "canvas texture", error);
+    });
   }
 
-  return tex;
+  return material;
 }
 
 /**

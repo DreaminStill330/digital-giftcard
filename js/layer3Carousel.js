@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { markReference, placeReference, referenceTexture } from "./referenceArt.js";
+import { markReference, placeReference, referenceMaterial } from "./referenceArt.js";
 import {
   createCutPaperMesh,
   createMattePaperMaterial,
-  createPhotoSlotTexture,
+  createPhotoSlotMaterial,
 } from "./textures.js";
 import { createPaperLift } from "./paperLift.js";
 import { plaque } from "./cardOrnaments.js";
@@ -16,7 +16,7 @@ import { carouselHorse } from "./carouselHorse.js";
  * - 每一面为刀模裁切的多层剪纸风 Q 版卡通小马（浅浮雕叠纸轮廓，绝非塑料球柱拼凑）
  * - 每一面托起一个大尺寸竖版 4:3（3:4）层叠纸艺相框，保留干净空位
  */
-export function createLayer3Carousel(config) {
+export function createLayer3Carousel(config, photoDebug) {
   const root = new THREE.Group();
   const facets = config.layer3.facets;
   const COUNT = facets.length; // 6 面
@@ -117,9 +117,7 @@ export function createLayer3Carousel(config) {
     facetGroup.add(baseSlice);
     const skirtGeometry = new THREE.CylinderGeometry(1.945, 1.987, .143, 18, 1, true,
       -stepAngle / 2, stepAngle);
-    const skirtMat = new THREE.MeshBasicMaterial({
-      map: referenceTexture("ornate/carousel-base"), toneMapped: false,
-    });
+    const skirtMat = referenceMaterial("ornate/carousel-base", new THREE.MeshBasicMaterial({ toneMapped: false }));
     tintLavenderPaper(skirtMat, facet.color);
     const skirt = new THREE.Mesh(skirtGeometry, skirtMat);
     skirt.position.y = -.007;
@@ -152,10 +150,11 @@ export function createLayer3Carousel(config) {
     if (facet.photoUrl) {
       const photoWidth = FRAME_W * .82;
       const photoPlane = new THREE.Mesh(new THREE.PlaneGeometry(photoWidth, photoWidth * 4 / 3),
-        new THREE.MeshStandardMaterial({ map: createPhotoSlotTexture(idx, facet), roughness: .9 }));
+        createPhotoSlotMaterial(idx, facet, photoDebug));
       photoPlane.position.z = .058;
       photoPlane.userData = { action: "selectFacet", facetIndex: idx };
       frameGroup.add(photoPlane);
+      photoDebug?.texture(idx, { planeAttached: true });
     }
 
     // 相框背面也覆上本面彩色卡纸（360° 背面亦保持干净精致）

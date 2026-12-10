@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { referenceTexture } from "./referenceArt.js";
+import { applyImageTexture, loadImage, reportImageError, trackImageTexture, whenMaterialAlive } from "./imageResources.js";
+import { referenceMaterial } from "./referenceArt.js";
 import {
   createCutPaperMesh,
   createMattePaperMaterial,
@@ -8,17 +9,17 @@ import {
 
 
 function coverTypography(material) {
-  const art = new Image();
-  art.onload = () => {
+  const path = "assets/reference/cover-lettering-base.webp";
+  whenMaterialAlive(material, async alive => {
+    const art = await loadImage(path);
+    if (!alive()) return;
     const canvas = document.createElement("canvas");
     canvas.width = art.naturalWidth;
     canvas.height = art.naturalHeight;
     const ctx = canvas.getContext("2d");
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
     const redraw = () => {
       const family=getComputedStyle(document.documentElement).getPropertyValue("--font-card").trim();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(art,0,0);
       ctx.textAlign="center";ctx.textBaseline="middle";
       ctx.font=`600 106px ${family || 'Georgia, serif'}`;
@@ -37,14 +38,22 @@ function coverTypography(material) {
         ctx.quadraticCurveTo(x-2,y-2,x,y-r);
         ctx.fill();
       }
-      map.needsUpdate=true;
     };
     redraw();
-    material.map=map;
-    material.needsUpdate=true;
-    document.fonts?.load('600 106px "Cormorant Garamond"',"Happy Birthday").then(redraw,()=>{});
-  };
-  art.src=new URL("../assets/reference/cover-lettering-base.webp",import.meta.url).href;
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    applyImageTexture(material, trackImageTexture(path, map, "cover lettering", { owned: true }));
+    try {
+      await document.fonts?.load('600 106px "Cormorant Garamond"', "Happy Birthday");
+      if (alive() && material.map === map) {
+        redraw();
+        map.needsUpdate = true;
+      }
+    } catch (error) {
+      reportImageError(path, "cover typography", error);
+    }
+  }).catch(error => reportImageError(path, "canvas texture", error));
 }
 
 /**
@@ -105,10 +114,7 @@ export function createCardCore() {
   topHinge.position.set(0, THICK / 2 + 0.012, -CARD_D / 2);
   root.add(topHinge);
 
-  const coverOuterMat = new THREE.MeshBasicMaterial({
-    map: referenceTexture("cover"),
-    toneMapped: false,
-  });
+  const coverOuterMat = referenceMaterial("cover", new THREE.MeshBasicMaterial({ toneMapped: false }));
 
   coverTypography(coverOuterMat);
 

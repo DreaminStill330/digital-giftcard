@@ -1,38 +1,30 @@
 import * as THREE from "three";
 
-const loader = new THREE.TextureLoader();
-const textures = new Map();
+import { bindImage } from "./imageResources.js";
+
 const alphaMasks = new WeakMap();
 
-/** Load artwork from the supplied reference assets in this static project. */
-export function referenceTexture(name) {
-  const assetPath = name.startsWith("ornate/") ? `../assets/${name}.png` : `../assets/reference/${name}.webp`;
-  if (!textures.has(name)) {
-    const url = new URL(assetPath, import.meta.url);
-    const texture = loader.load(url.href);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    textures.set(name, texture);
-  }
-  return textures.get(name);
+export function referenceMaterial(name, material) {
+  const path = name.startsWith("ornate/") ? `assets/${name}.png` : `assets/reference/${name}.webp`;
+  return bindImage(material, path);
 }
 
 export function referenceSheet(name, width, height, { cutout = true, thickness = 0.018 } = {}) {
-  const map = referenceTexture(name);
   const geometry = new THREE.PlaneGeometry(width, height);
-  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    map, side: THREE.DoubleSide, alphaTest: cutout ? 0.47 : 0, toneMapped: false,
-  }));
+  const face = new THREE.Mesh(geometry, referenceMaterial(name, new THREE.MeshBasicMaterial({
+    side: THREE.DoubleSide, alphaTest: cutout ? 0.47 : 0, toneMapped: false,
+  })));
   face.castShadow = cutout;
   if (cutout) {
-    face.customDepthMaterial = new THREE.MeshDepthMaterial({
-      map, alphaTest: 0.47, depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide,
-    });
+    face.customDepthMaterial = referenceMaterial(name, new THREE.MeshDepthMaterial({
+      alphaTest: 0.47, depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide,
+    }));
     // Ignore the blank pixels around a die-cut shape when picking it.
     face.raycast = function (raycaster, intersections) {
       const hits = [];
       THREE.Mesh.prototype.raycast.call(this, raycaster, hits);
-      if (!hits.length || !map.image) return;
+      const map = face.material.map;
+      if (!hits.length || !map?.image) return;
       if (!alphaMasks.has(map)) {
         const canvas = document.createElement("canvas");
         canvas.width = 160;
@@ -52,9 +44,9 @@ export function referenceSheet(name, width, height, { cutout = true, thickness =
   const sheet = new THREE.Group();
   sheet.add(face);
   if (cutout && thickness) {
-    const backing = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-      map, color: "#E1BFA4", side: THREE.DoubleSide, alphaTest: 0.47, toneMapped: false,
-    }));
+    const backing = new THREE.Mesh(geometry, referenceMaterial(name, new THREE.MeshBasicMaterial({
+      color: "#E1BFA4", side: THREE.DoubleSide, alphaTest: 0.47, toneMapped: false,
+    })));
     backing.position.z = -thickness;
     backing.raycast = () => {};
     sheet.add(backing);

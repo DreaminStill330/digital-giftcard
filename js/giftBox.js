@@ -2,7 +2,7 @@ import { wingPaper } from "./giftPalette.js";
 import { createGiftStory } from "./giftStory.js";
 import * as THREE from "three";
 import { paperOval, paperPiece } from "./paperBotanicals.js";
-import { placeReference, referenceTexture } from "./referenceArt.js";
+import { placeReference, referenceMaterial } from "./referenceArt.js";
 import {
   createBokehTexture,
   createCardTextTexture,
@@ -29,8 +29,8 @@ export function createGiftBoxEasterEgg(config, card) {
 
   const lace = createMattePaperMaterial("#FFEADD");
   const gold = createMattePaperMaterial("#E6B769");
-  const wallArt = new THREE.MeshBasicMaterial({ map: referenceTexture("box-panel"), toneMapped: false });
-  const edgeArt = new THREE.MeshBasicMaterial({ map: referenceTexture("box-liner"), toneMapped: false });
+  const wallArt = referenceMaterial("box-panel", new THREE.MeshBasicMaterial({ toneMapped: false }));
+  const edgeArt = referenceMaterial("box-liner", new THREE.MeshBasicMaterial({ toneMapped: false }));
 
   function dressWall(wall) {
     const panel = new THREE.Mesh(new THREE.PlaneGeometry(SIZE - .09, SIZE * .70), wallArt);

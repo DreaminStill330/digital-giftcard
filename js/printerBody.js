@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { referenceTexture } from "./referenceArt.js";
+import { referenceMaterial } from "./referenceArt.js";
 import { createMattePaperMaterial } from "./textures.js";
 
 export const printerSize = Object.freeze({ width: .58, height: .30, depth: .38 });
@@ -22,7 +22,7 @@ export function createPrinterBody() {
   const cream = createMattePaperMaterial("#FAEAD8");
   const gold = createMattePaperMaterial("#CB9A5B", { metalness: .22, roughness: .47 });
   const interior = createMattePaperMaterial("#543239");
-  const art = new THREE.MeshBasicMaterial({ map: referenceTexture("ornate/printer-v2"), toneMapped: false });
+  const art = referenceMaterial("ornate/printer-v2", new THREE.MeshBasicMaterial({ toneMapped: false }));
 
   function add(shape, thickness, face, edge, z, uvRect) {
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 10 });
