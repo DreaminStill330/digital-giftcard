@@ -215,10 +215,11 @@ export function createLayer3Carousel(config, photoDebug) {
   const update = (dt, elapsed) => {
     const target = active ? 1 : 0;
     popScale += (target - popScale) * Math.min(1, dt * 6.5);
+    root.visible = popScale > (active ? .02 : .12);
     root.scale.set(1, Math.max(0.001, popScale), 1);
     lift.update(popScale);
     platform.position.z -= .18;
-    root.visible = popScale > (active ? .02 : .12);
+    if (!root.visible && !active) return;
 
     if (active && !previewOpen) {
       if (!stepping && !hoverPaused) {

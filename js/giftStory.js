@@ -1,3 +1,4 @@
+import { mobileRendering } from "./renderPerformance.js";
 import { wingPaper } from "./giftPalette.js";
 import * as THREE from "three";
 import { createMattePaperMaterial } from "./textures.js";
@@ -29,6 +30,10 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
   });
   markReference(placeReference(butterfly, "butterfly-body", 1.26, 1.26 * 859 / 940,
     .016, -.039, .026, { thickness: .010 }), pickButterfly);
+
+  if (mobileRendering) butterfly.traverse(part => {
+    if (part.isMesh) part.castShadow = false;
+  });
 
   const stripSegments = 24;
   const strips = [-1, 1].map((side) => {
@@ -157,11 +162,13 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
   const lidHome = lid.position.clone();
   const parkedLid = new THREE.Vector3(.04, .87, -1.36);
   const displayHome = display.map(p => p.position.clone());
-  const displayPositions = [[-.78,.28,.46],[.83,.30,.09],[-1.01,.28,-.13],[.87,.24,.83]];
+  const displayPositions = [[-.78,.28,.46],[.83,.30,.09],[-1.01,.28,-.13],[.87,.24,.83]]
+    .map(position => new THREE.Vector3(...position));
   const houseWallPositions = [
     [0, baseHeight, HOUSE_Z - DEPTH / 2], [ WIDTH / 2, baseHeight, HOUSE_Z],
     [-WIDTH / 2, baseHeight, HOUSE_Z], [0, baseHeight, HOUSE_Z + DEPTH / 2],
-  ];
+  ].map(position => new THREE.Vector3(...position));
+  const houseLidPosition = new THREE.Vector3(0, .79, HOUSE_Z);
 
   let phase = 0;
   let phaseTime = 0;
@@ -176,13 +183,14 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
   const gardens = [];
   const cardBounds = new THREE.Box3();
   const boxBounds = new THREE.Box3();
+  const landingBounds = [cardBounds, boxBounds];
   const wingReach = .43;
   const meadowPerch = .166;
   let reveal = 0;
 
   function surfaceHeight(x, z) {
     let height = 0;
-    for (const bounds of [cardBounds, boxBounds]) {
+    for (const bounds of landingBounds) {
       if (x >= bounds.min.x - wingReach && x <= bounds.max.x + wingReach &&
           z >= bounds.min.z - wingReach && z <= bounds.max.z + wingReach) {
         height = Math.max(height, bounds.max.y);
@@ -267,13 +275,16 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
       group.add(hinge);
       plants.push(plant);
     }
+    if (mobileRendering) group.traverse(part => {
+      if (part.isMesh) part.castShadow = false;
+    });
     world.add(group);
     gardens.push({ group, plants, perch, age: 0 });
   }
 
   function updateFlight(dt, hovered) {
-    card.root.updateWorldMatrix(true, true);
-    root.updateWorldMatrix(true, true);
+    card.root.updateWorldMatrix(true, false);
+    root.updateWorldMatrix(true, false);
     cardBounds.setFromObject(card.root);
     boxBounds.setFromObject(root);
     if (onCard && (card.getOpenProgress() >= .001 || card.isOpening())) takeFlight();
@@ -302,9 +313,8 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
     flutter += dt * (hovered ? 37 : t < 4 ? 23 : 7);
     const amplitude = t < 4 ? .95 : hovered ? .62 : .28;
     const fold = (.5 + .5 * Math.sin(flutter)) * amplitude;
-    wings.forEach((wing, index) => {
-      wing.rotation.y = (index ? -1 : 1) * fold;
-    });
+    wings[0].rotation.y = fold;
+    wings[1].rotation.y = -fold;
     if (t >= 3.96 && !landed) {
       landed = true;
       if (!onCard && Math.abs(butterfly.position.y - contact) < .015) bloom();
@@ -318,7 +328,7 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
     const inward = smooth((t - .29) / 1.12);
     const close = smooth((t - .83) / .67);
     walls.forEach((wall, i) => {
-      wall.position.copy(wallHomes[i]).lerp(new THREE.Vector3(...houseWallPositions[i]), inward);
+      wall.position.copy(wallHomes[i]).lerp(houseWallPositions[i], inward);
       const width = i === 1 || i === 2 ? DEPTH : WIDTH;
       wall.scale.set(THREE.MathUtils.lerp(1, width / 1.72, inward),
         THREE.MathUtils.lerp(1, WALL_HEIGHT / (1.72 * .72), inward), 1);
@@ -335,7 +345,7 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
       wall.userData.art.visible = inward < .64;
     });
     display.forEach((animal, i) => {
-      animal.position.copy(displayHome[i]).lerp(new THREE.Vector3(...displayPositions[i]), smooth(t / .32));
+      animal.position.copy(displayHome[i]).lerp(displayPositions[i], smooth(t / .32));
     });
     const roofProgress = smooth((t - 1.20) / .67);
     roof.visible = roofProgress > 0;
@@ -343,7 +353,7 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
     roofHinges.forEach(({ hinge, side }) => { hinge.rotation.z = side * (-.51 - (1 - roofProgress) * .96); });
     doorMesh.visible = close > .96;
     const reuseLid = smooth((t - .19) / 1.28);
-    lid.position.lerp(new THREE.Vector3(0, .79, HOUSE_Z), reuseLid);
+    lid.position.lerp(houseLidPosition, reuseLid);
     lid.rotation.x *= 1 - reuseLid;
     lid.rotation.z = reuseLid * .54;
     lid.scale.set(1 - reuseLid * .55, 1 - reuseLid * .92, 1 - reuseLid * .62);
@@ -393,8 +403,9 @@ export function createGiftStory({ root, card, lid, lidLining, bottom, liner, fil
       lidLining.visible = p > .4;
     }
     if (phase === 3) foldHouse(phaseTime);
-    if (flightTime >= 0) updateFlight(dt, hovered);
+    if (flightTime >= 0 && butterfly.visible) updateFlight(dt, hovered);
     for (const garden of gardens) {
+      if (garden.age >= .66 + (garden.plants.length - 1) * .035) continue;
       garden.age += dt;
       garden.perch.scale.setScalar(Math.max(.001, smooth(garden.age / .46) * .74));
       garden.plants.forEach((plant, i) => {

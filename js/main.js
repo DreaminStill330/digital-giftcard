@@ -1,4 +1,5 @@
-import { collectImageGroup, installTextureDiagnostics, reportImageError, setManagedImage } from "./imageResources.js";
+import { installPerformanceDiagnostics, mobileRendering } from "./renderPerformance.js";
+import { collectImageGroup, getTexturePerformance, installTextureDiagnostics, reportImageError, retireUnusedImageTextures, setManagedImage } from "./imageResources.js";
 import { createPhotoDiagnostics } from "./photoDiagnostics.js";
 import * as THREE from "three";
 import { CARD_CONFIG } from "../config.js";
@@ -14,9 +15,10 @@ import { createBoatLetterController } from "./boatLetter.js";
 function bootstrap() {
   const photoDebug = createPhotoDiagnostics(CARD_CONFIG);
   const stageEl = document.getElementById("canvas-stage");
-  const { scene, camera, renderer, controls, updateAtmosphere } =
+  const { scene, camera, renderer, controls, updateAtmosphere, resolution, keyLight } =
     createStudioScene(stageEl);
   const textureDiagnostics = installTextureDiagnostics(renderer);
+  const perf = installPerformanceDiagnostics(renderer, keyLight, getTexturePerformance);
   const coverImages = collectImageGroup(createCardCore);
   const card = coverImages.value;
   scene.add(card.root);
@@ -45,7 +47,7 @@ function bootstrap() {
   giftImages.prepare(5);
   coverReady.then(() => cakeImages.prepare(1));
 
-  const boatLetter = createBoatLetterController(CARD_CONFIG);
+  const boatLetter = createBoatLetterController(CARD_CONFIG, perf?.letterFrame);
 
   const whisperEl = document.getElementById("gesture-whisper");
   const homeBtn = document.getElementById("home-btn");
@@ -100,11 +102,39 @@ function bootstrap() {
     };
   }
 
+  const cardScenes = ["cover", "cake", "harbor", "carousel"];
+  let nextPageTimer;
+  let preparationId = 0;
+  let currentPageReady;
+  function cancelNextPage() {
+    clearTimeout(nextPageTimer);
+    preparationId++;
+  }
+
+  function prepareNextPage() {
+    cancelNextPage();
+    const next = pageImages[currentLayer + 1];
+    if (!next) return;
+    if (!mobileRendering) {
+      next.prepare(1);
+      return;
+    }
+    // Start look-ahead after the current artwork is ready and has had time
+    // to appear. A fast turn still promotes the requested page immediately.
+    const id = preparationId;
+    currentPageReady?.then(() => {
+      if (id !== preparationId) return;
+      nextPageTimer = setTimeout(() => next.prepare(1), 1100);
+    });
+  }
+
   function setLayer(layerIdx) {
     if (layerIdx !== 2) closeLetterView();
     currentLayer = Math.max(0, Math.min(3, layerIdx));
-    pageImages[currentLayer].prepare(10);
-    if (currentLayer > 0) pageImages[currentLayer + 1]?.prepare(1);
+    perf?.sceneRequested(cardScenes[currentLayer]);
+    currentPageReady = pageImages[currentLayer].prepare(10);
+    if (currentLayer > 0) prepareNextPage();
+    else cancelNextPage();
     const isOpen = currentLayer > 0;
     previousPage.disabled = !isOpen;
     nextPage.disabled = currentLayer === 3;
@@ -159,6 +189,8 @@ function bootstrap() {
   function openLetterView() {
     if (currentLayer !== 2) setLayer(2);
     layer2.setLetterFlyOut(true);
+    perf?.sceneRequested("letter");
+    if (mobileRendering) cancelNextPage();
     clearTimeout(letterTimer);
     letterTimer = setTimeout(() => {
       letterModal.classList.remove("hidden");
@@ -168,6 +200,7 @@ function bootstrap() {
 
   function closeLetterView() {
     clearTimeout(letterTimer);
+    if (mobileRendering && !letterModal.classList.contains("hidden")) prepareNextPage();
     letterModal.classList.add("hidden");
     boatLetter.close();
     layer2.setLetterFlyOut(false);
@@ -226,6 +259,7 @@ function bootstrap() {
   }
 
   document.getElementById("gift-view-btn").addEventListener("click", () => {
+    perf?.sceneRequested("gift");
     giftImages.prepare(10);
     giftBox.prepareContents(1);
     giftFocused = true;
@@ -300,6 +334,20 @@ function bootstrap() {
 
   // ---------- 3D 点击 + 向上滑动翻页手势引擎 ----------
   const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  const pickCandidates = [];
+  const pickHits = [];
+
+  function collectPickMeshes(root) {
+    const meshes = [];
+    root.traverse(object => {
+      if (object.isMesh && object.userData.action) meshes.push(object);
+    });
+    return meshes;
+  }
+  const mainPickMeshes = collectPickMeshes(scene);
+  const photoPickMeshes = collectPickMeshes(layer3.root);
+  const butterflyPickMeshes = collectPickMeshes(giftBox.butterfly);
   let pointerState = null;
 
   function isVisible(object) {
@@ -309,21 +357,20 @@ function bootstrap() {
     return true;
   }
 
-  function getHit(clientX, clientY, targets = scene.children) {
+  function getHit(clientX, clientY, targets = mainPickMeshes) {
     const rect = renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
+    pointerNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
-    raycaster.setFromCamera(ndc, camera);
-    const hits = raycaster.intersectObjects(targets, true);
-    for (const h of hits) {
-      if (!isVisible(h.object)) continue;
-      if (h.object.userData.action) {
-        return h;
-      }
+    raycaster.setFromCamera(pointerNdc, camera);
+    pickCandidates.length = 0;
+    pickHits.length = 0;
+    for (const object of targets) {
+      if (object.userData.action && isVisible(object)) pickCandidates.push(object);
     }
-    return null;
+    raycaster.intersectObjects(pickCandidates, false, pickHits);
+    return pickHits[0] ?? null;
   }
 
   const canvas = renderer.domElement;
@@ -338,7 +385,7 @@ function bootstrap() {
 
   function photoFacetAtPointer() {
     const hit = photoMouse && !pointerState && document.elementFromPoint(...photoMouse) === canvas
-      ? getHit(...photoMouse, [layer3.root]) : null;
+      ? getHit(...photoMouse, photoPickMeshes) : null;
     return hit?.object.userData.action === "selectFacet" ? hit.object.userData.facetIndex : null;
   }
 
@@ -477,12 +524,28 @@ function bootstrap() {
   setLayer(0);
 
   const clock = new THREE.Clock();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    const elapsed = clock.elapsedTime;
+    clock.getDelta();
+    clock.elapsedTime = elapsed;
+    resolution.reset();
+  });
+
   function animate() {
     requestAnimationFrame(animate);
+    if (document.hidden || textureDiagnostics.lost) return;
+    const frameStart = mobileRendering || perf ? performance.now() : 0;
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
 
-    if (textureDiagnostics.lost) return;
+    resolution.frame(frameStart);
+    if (perf) {
+      const stage = !letterModal.classList.contains("hidden") ? "letter" :
+        giftBox.butterfly.visible ? "butterfly" :
+        giftFocused ? "gift" : cardScenes[currentLayer];
+      perf.begin(stage, frameStart);
+    }
 
     if (camAnim) {
       camAnim.progress = Math.min(1, camAnim.progress + dt * 2.4);
@@ -501,7 +564,7 @@ function bootstrap() {
     layer3.update(dt, elapsed);
     if (hoverPoint && giftBox.butterfly.visible && elapsed - lastHoverCheck > .06) {
       lastHoverCheck = elapsed;
-      butterflyHovered = Boolean(getHit(...hoverPoint, [giftBox.butterfly]));
+      butterflyHovered = Boolean(getHit(...hoverPoint, butterflyPickMeshes));
       canvas.classList.toggle("butterfly-hover", butterflyHovered);
     }
     giftBox.update(dt, elapsed, butterflyHovered);
@@ -512,7 +575,10 @@ function bootstrap() {
     }
 
     printer.update(dt);
+    retireUnusedImageTextures(scene, frameStart);
+    const beforeRender = perf ? performance.now() : 0;
     renderer.render(scene, camera);
+    perf?.end(beforeRender);
     textureDiagnostics.afterRender();
   }
 

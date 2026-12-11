@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { mobileRendering } from "./renderPerformance.js";
 import { bindImage } from "./imageResources.js";
 
 const alphaMasks = new WeakMap();
@@ -14,9 +15,9 @@ export function referenceSheet(name, width, height, { cutout = true, thickness =
   const face = new THREE.Mesh(geometry, referenceMaterial(name, new THREE.MeshBasicMaterial({
     side: THREE.DoubleSide, alphaTest: cutout ? 0.47 : 0, toneMapped: false,
   })));
-  face.castShadow = cutout;
+  face.castShadow = cutout && (!mobileRendering || Math.max(width, height) >= .72);
   if (cutout) {
-    face.customDepthMaterial = referenceMaterial(name, new THREE.MeshDepthMaterial({
+    if (face.castShadow) face.customDepthMaterial = referenceMaterial(name, new THREE.MeshDepthMaterial({
       alphaTest: 0.47, depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide,
     }));
     // Ignore the blank pixels around a die-cut shape when picking it.

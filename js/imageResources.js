@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mobileRendering } from "./renderPerformance.js";
 
 const siteRoot = new URL("../", import.meta.url);
 const images = new Map();
@@ -6,6 +7,78 @@ const textures = new Map();
 const records = new Map();
 const bindings = new WeakMap();
 const materialTextures = new WeakMap();
+const residentTextures = new Set();
+const evicting = new WeakSet();
+let lastSweep = 0;
+let textureLimit = Infinity;
+
+export function artworkSize(path, width, height) {
+  const resource = new URL(path, siteRoot).pathname;
+  const smallDecoration = /\/(moon-v2|star-v2|cloud-v2|plaque-v2)\.png$/.test(resource);
+  const narrowArtwork = /\/(carousel-(frame|base|facet|valance)|harbor-waves|sail-v2)\.png$/.test(resource);
+  const mobileLimit = smallDecoration ? 640 : resource.endsWith("/horse.png") ? 768 :
+    narrowArtwork ? 896 : 1280;
+  const limit = Math.min(textureLimit, mobileRendering ? mobileLimit : Infinity);
+  const ratio = Math.min(1, limit / Math.max(width, height));
+  return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))];
+}
+
+function artworkSource(path, image) {
+  const [width, height] = artworkSize(path, image.naturalWidth, image.naturalHeight);
+  if (width === image.naturalWidth && height === image.naturalHeight) return image;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return image;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, 0, 0, width, height);
+  return canvas;
+}
+
+export function retireUnusedImageTextures(scene, now) {
+  if (!mobileRendering || now - lastSweep < 1500) return;
+  lastSweep = now;
+  const touch = material => {
+    const item = material?.map?.userData.imageResource;
+    if (material?.visible && item?.resident) item.lastUseMs = now;
+  };
+  scene.traverseVisible(object => {
+    if (Array.isArray(object.material)) object.material.forEach(touch);
+    else touch(object.material);
+    if (object.castShadow) touch(object.customDepthMaterial);
+  });
+  for (const texture of residentTextures) {
+    const item = texture.userData.imageResource;
+    if (now - item.lastUseMs < 20_000 || item.size[0] * item.size[1] < 256 ** 2) continue;
+    // Release Three.js's GPU allocation while retaining the same texture,
+    // decoded image and material references for the next visible frame.
+    evicting.add(texture);
+    try {
+      texture.dispose();
+    } finally {
+      evicting.delete(texture);
+    }
+  }
+}
+
+export function getTexturePerformance() {
+  let bytes = 0;
+  for (const texture of residentTextures) {
+    const { size } = texture.userData.imageResource;
+    bytes += size[0] * size[1] * 4 * (texture.generateMipmaps ? 4 / 3 : 1);
+  }
+  return {
+    managedResidentCount: residentTextures.size,
+    estimatedManagedMiB: bytes / 1048576,
+    assets: [...records.values()].map(({ name, status, attempts, textures }) => ({
+      name, status,
+      attempts: attempts.map(({ state, queueMs, downloadMs, decodeMs }) => ({state, queueMs, downloadMs, decodeMs})),
+      textures: textures.map(({ size, firstUploadMs, resident }) => ({size, firstUploadMs, resident})),
+    })),
+  };
+}
+
 const gpuEvents = [];
 
 export function imageURL(path) {
@@ -259,7 +332,7 @@ export function trackImageTexture(path, texture, label, { owned = false } = {}) 
   const record = records.get(imageURL(path));
   const item = {
     label, state: "created", size: [texture.image.width, texture.image.height],
-    bindings: 0, uploadCallbacks: 0, owned,
+    bindings: 0, uploadCallbacks: 0, resident: false, owned,
   };
   record.textures.push(item);
   texture.userData.imageResource = item;
@@ -268,8 +341,16 @@ export function trackImageTexture(path, texture, label, { owned = false } = {}) 
     previousUpdate?.();
     item.uploadCallbacks++;
     item.uploadVersion = texture.version;
+    item.lastUseMs = performance.now();
+    item.firstUploadMs ??= item.lastUseMs;
+    item.resident = true;
+    residentTextures.add(texture);
   };
-  texture.addEventListener("dispose", () => { item.state = "disposed"; });
+  texture.addEventListener("dispose", () => {
+    residentTextures.delete(texture);
+    item.resident = false;
+    if (!evicting.has(texture)) item.state = "disposed";
+  });
   return texture;
 }
 
@@ -284,12 +365,12 @@ export function reportImageError(path, stage, error) {
 function imageTexture(path, image) {
   const url = imageURL(path);
   if (textures.has(url)) return textures.get(url);
-  const texture = new THREE.Texture(image);
+  const texture = new THREE.Texture(artworkSource(path, image));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
   texture.addEventListener("dispose", () => {
-    if (textures.get(url) === texture) textures.delete(url);
+    if (!evicting.has(texture) && textures.get(url) === texture) textures.delete(url);
   });
   textures.set(url, trackImageTexture(path, texture, "artwork"));
   return texture;
@@ -335,6 +416,7 @@ export function bindImage(material, path) {
 
 export function installTextureDiagnostics(renderer) {
   const gl = renderer.getContext();
+  textureLimit = renderer.capabilities.maxTextureSize;
   const enabled = new URLSearchParams(location.search).has("textureDebug");
   let lost = false;
   const record = (event, detail = {}) => {
@@ -344,6 +426,8 @@ export function installTextureDiagnostics(renderer) {
   renderer.domElement.addEventListener("webglcontextlost", event => {
     event.preventDefault();
     lost = true;
+    for (const texture of residentTextures) texture.userData.imageResource.resident = false;
+    residentTextures.clear();
     record("context-lost", { message: event.statusMessage });
   });
   renderer.domElement.addEventListener("webglcontextrestored", () => {

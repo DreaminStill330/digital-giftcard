@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyImageTexture, reportImageError, subscribeMaterialImage, trackImageTexture } from "./imageResources.js";
+import { artworkSize, applyImageTexture, reportImageError, subscribeMaterialImage, trackImageTexture } from "./imageResources.js";
 import { referenceMaterial } from "./referenceArt.js";
 import {
   createCutPaperMesh,
@@ -12,9 +12,11 @@ function coverTypography(material) {
   const path = "assets/reference/cover-lettering-base.webp";
   subscribeMaterialImage(path, material, async (art, alive) => {
     const canvas = document.createElement("canvas");
-    canvas.width = art.naturalWidth;
-    canvas.height = art.naturalHeight;
+    const [width, height] = artworkSize(path, art.naturalWidth, art.naturalHeight);
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext("2d");
+    ctx.scale(width / art.naturalWidth, height / art.naturalHeight);
     const redraw = () => {
       const family=getComputedStyle(document.documentElement).getPropertyValue("--font-card").trim();
       ctx.clearRect(0, 0, canvas.width, canvas.height);

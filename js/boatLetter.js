@@ -7,7 +7,7 @@ const smooth = value => {
   return t * t * (3 - 2 * t);
 };
 
-export function createBoatLetterController(config) {
+export function createBoatLetterController(config, measureFrame) {
   const stage = document.getElementById("letter-water-stage");
   const scrollBody = document.getElementById("letter-scroll-body");
   const enBlock = document.getElementById("letter-en-block");
@@ -42,7 +42,7 @@ export function createBoatLetterController(config) {
             tk.className = "wave-token";
             tk.textContent = ch;
             textSpan.appendChild(tk);
-            tokenList.push({ el: tk, drawX: 0, drawY: 0, cx: 0, cy: 0, halfWidth: 0 });
+            tokenList.push({ el: tk, drawX: 0, drawY: 0, waveY: 0, waveWeight: 0, cx: 0, cy: 0, halfWidth: 0 });
           }
         }
       } else {
@@ -56,7 +56,7 @@ export function createBoatLetterController(config) {
             tk.className = "wave-token";
             tk.textContent = part;
             textSpan.appendChild(tk);
-            tokenList.push({ el: tk, drawX: 0, drawY: 0, cx: 0, cy: 0, halfWidth: 0 });
+            tokenList.push({ el: tk, drawX: 0, drawY: 0, waveY: 0, waveWeight: 0, cx: 0, cy: 0, halfWidth: 0 });
           }
         }
       }
@@ -88,7 +88,14 @@ export function createBoatLetterController(config) {
   let lastRipple = -Infinity;
   let lines = [];
   let activeWave = null;
-  let fadingWaves = [];
+  const fadingWaves = [];
+  const dirty = new Set();
+  const currentBoat = { x: 0, y: 0 };
+  const previousBoat = { x: 0, y: 0 };
+  const motionPoint = { x: 0, y: 0 };
+  let stageWidth = 0;
+  let stageHeight = 0;
+  let paintedRipples = false;
   let lastMotion = 0;
   let motionAnchor = null;
   let lastBoat = null;
@@ -112,7 +119,7 @@ export function createBoatLetterController(config) {
     for (const token of displaced) drawToken(token, 0, 0);
     wakes.clear();
     activeWave = null;
-    fadingWaves = [];
+    fadingWaves.length = 0;
     motionAnchor = lastBoat = null;
     lastMotion = now;
   }
@@ -137,7 +144,7 @@ export function createBoatLetterController(config) {
   function createWave(point, now) {
     const row = lines.reduce((closest, line, index) =>
       Math.abs(line.y - point.y) < Math.abs(lines[closest].y - point.y) ? index : closest, 0);
-    const width = stage.clientWidth;
+    const width = stageWidth;
     const speed = Math.max(295, width * .82);
     const wavelength = Math.max(138, Math.min(240, width * .36));
     return {
@@ -160,9 +167,25 @@ export function createBoatLetterController(config) {
     const stepX = (to.x - from.x) / 83;
     const stepY = (to.y - from.y) / 60;
     const stepLength = stepX * stepX + stepY * stepY;
+    const minY = Math.min(from.y, to.y) - 76;
+    const maxY = Math.max(from.y, to.y) + 66;
+    const minX = Math.min(from.x, to.x) - 95;
+    const maxX = Math.max(from.x, to.x) + 95;
     for (const line of lines) {
-      if (line.y < Math.min(from.y, to.y) - 76 || line.y > Math.max(from.y, to.y) + 66) continue;
-      for (const token of line.tokens) {
+      if (line.y < minY) continue;
+      if (line.y > maxY) break;
+      const left = minX - line.maxHalfWidth * .4;
+      const right = maxX + line.maxHalfWidth * .4;
+      let start = 0;
+      let end = line.tokens.length;
+      while (start < end) {
+        const mid = (start + end) >>> 1;
+        if (line.tokens[mid].cx < left) start = mid + 1;
+        else end = mid;
+      }
+      for (let i = start; i < line.tokens.length; i++) {
+        const token = line.tokens[i];
+        if (token.cx > right) break;
         const x = (token.cx - from.x) / 83;
         const y = (token.cy - from.y + 10) / 60;
         const along = stepLength ? Math.max(0, Math.min(1, (x * stepX + y * stepY) / stepLength)) : 0;
@@ -188,12 +211,12 @@ export function createBoatLetterController(config) {
         const renewed = !wake || now - wake.touched > 440;
         const arrival = renewed ? now + distance * 200 : wake.arrival;
         const mix = onHull ? blend : Math.max(blend, .66);
-        wakes.set(token, {
-          x: oldX + (desiredX - oldX) * mix,
-          y: oldY + (desiredY - oldY) * mix,
-          arrival,
-          touched: now,
-        });
+        const next = wake || {};
+        next.x = oldX + (desiredX - oldX) * mix;
+        next.y = oldY + (desiredY - oldY) * mix;
+        next.arrival = arrival;
+        next.touched = now;
+        if (!wake) wakes.set(token, next);
       }
     }
   }
@@ -201,38 +224,43 @@ export function createBoatLetterController(config) {
   function updateText(now, from, to, frameTime) {
     if (pointerInside) {
       if (!motionAnchor || Math.hypot(to.x - motionAnchor.x, to.y - motionAnchor.y) >= MOTION_THRESHOLD) {
-        motionAnchor = to;
+        motionPoint.x = to.x;
+        motionPoint.y = to.y;
+        motionAnchor = motionPoint;
         recordMotion(now);
       }
       sweepHull(from || to, to, now, 1 - Math.exp(-frameTime / 37));
       if (!activeWave && lines.length && now - lastMotion >= IDLE_DELAY) activeWave = createWave(to, now);
     }
 
-    const waveOffsets = new Map();
-    fadingWaves = fadingWaves.filter(wave => now - wave.leftAt < WAVE_FADE);
-    for (const wave of activeWave ? [...fadingWaves, activeWave] : fadingWaves) {
+    dirty.clear();
+    for (const token of displaced) dirty.add(token);
+    for (const token of wakes.keys()) dirty.add(token);
+    for (let i = fadingWaves.length - 1; i >= 0; i--) {
+      if (now - fadingWaves[i].leftAt >= WAVE_FADE) fadingWaves.splice(i, 1);
+    }
+    const count = fadingWaves.length + (activeWave ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const wave = i === fadingWaves.length ? activeWave : fadingWaves[i];
       const age = (now - wave.start) / 1000;
       const decay = wave.leftAt === null ? 1 : 1 - smooth((now - wave.leftAt) / WAVE_FADE);
       for (const { token, delay, amplitude, phase } of wave.tokens) {
         const weight = smooth((age - delay) / .42) * decay;
         if (!weight) continue;
         const angle = age * 7.15 - phase;
-        const current = waveOffsets.get(token) || { y: 0, weight: 0 };
-        current.y += amplitude * weight * (.91 * Math.sin(angle) + .09 * Math.sin(2 * angle + .65));
-        current.weight += weight;
-        waveOffsets.set(token, current);
+        token.waveY += amplitude * weight * (.91 * Math.sin(angle) + .09 * Math.sin(2 * angle + .65));
+        token.waveWeight += weight;
+        dirty.add(token);
       }
     }
 
-    // Each token is written once per frame. Overlapping waves are normalized
-    // so repeated pauses on the same row cannot increase its displacement.
-    const dirty = new Set([...displaced, ...wakes.keys(), ...waveOffsets.keys()]);
+    // Normalize overlapping waves and write each disturbed token once.
     for (const token of dirty) {
       const wake = wakes.get(token);
       const weight = wake ? 1 - smooth((now - wake.touched) / RETURN_TIME) : 0;
       if (wake && !weight) wakes.delete(token);
-      const wave = waveOffsets.get(token);
-      const swell = wave ? wave.y / Math.max(1, wave.weight) : 0;
+      const swell = token.waveY / Math.max(1, token.waveWeight);
+      token.waveY = token.waveWeight = 0;
       const front = wake ? smooth((now - wake.arrival) / 115) : 0;
       drawToken(token, (wake?.x || 0) * weight * front,
         Math.max(-13, Math.min(13, (wake?.y || 0) * weight * front + swell)));
@@ -247,25 +275,31 @@ export function createBoatLetterController(config) {
       if(age < 0 || age >= 1) continue;
       const radius = 8+(ring.strong?172:126)*Math.pow(age,.74);
       const opacity = Math.min(1,age*12)*Math.pow(1-age,.89)*(ring.strong?.32:.19);
-      const path = (shift) => {
-        ctx.beginPath();
-        for(let j=0;j<=64;j++){
-          const a=j/64*Math.PI*2;
-          const r=radius*(1+(.018*Math.sin(3*a+age*4)+.013*Math.cos(7*a-age*5))*Math.sin(age*Math.PI));
-          const x=ring.x+Math.cos(a)*r;
-          const y=ring.y+Math.sin(a)*r*.40+shift;
-          if(j===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
-        }
-        ctx.closePath();
-      };
-      ctx.lineWidth=1.4+age*1.9;
-      ctx.strokeStyle=`rgba(77, 131, 151, ${opacity*.42})`;
-      path(1.3);ctx.stroke();
-      ctx.lineWidth=1.05;
-      ctx.strokeStyle=`rgba(131, 188, 202, ${opacity})`;
-      path(0);ctx.stroke();
-      ctx.strokeStyle=`rgba(255, 255, 250, ${opacity*.85})`;
-      path(-1.1);ctx.stroke();
+      const path = new Path2D();
+      const perturbation = Math.sin(age * Math.PI);
+      for (let j = 0; j <= 64; j++) {
+        const a = j / 64 * Math.PI * 2;
+        const r = radius * (1 + (.018 * Math.sin(3 * a + age * 4) +
+          .013 * Math.cos(7 * a - age * 5)) * perturbation);
+        const x = ring.x + Math.cos(a) * r;
+        const y = ring.y + Math.sin(a) * r * .40;
+        if (j === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      }
+      path.closePath();
+      ctx.save();
+      ctx.translate(0, 1.3);
+      ctx.lineWidth = 1.4 + age * 1.9;
+      ctx.strokeStyle = `rgba(77, 131, 151, ${opacity * .42})`;
+      ctx.stroke(path);
+      ctx.translate(0, -1.3);
+      ctx.lineWidth = 1.05;
+      ctx.strokeStyle = `rgba(131, 188, 202, ${opacity})`;
+      ctx.stroke(path);
+      ctx.translate(0, -1.1);
+      ctx.strokeStyle = `rgba(255, 255, 250, ${opacity * .85})`;
+      ctx.stroke(path);
+      ctx.restore();
     }
   }
 
@@ -298,13 +332,22 @@ export function createBoatLetterController(config) {
         tokens: [token],
       });
     }
-    for (const line of lines) line.tokens.sort((a, b) => a.cx - b.cx);
+    for (const line of lines) {
+      line.tokens.sort((a, b) => a.cx - b.cx);
+      line.maxHalfWidth = line.tokens.reduce((max, token) => Math.max(max, token.halfWidth), 0);
+    }
   }
 
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    rippleCanvas.width = Math.max(1, Math.floor(stage.clientWidth * dpr));
-    rippleCanvas.height = Math.max(1, Math.floor(stage.clientHeight * dpr));
+    stageWidth = stage.clientWidth;
+    stageHeight = stage.clientHeight;
+    const width = Math.max(1, Math.floor(stageWidth * dpr));
+    const height = Math.max(1, Math.floor(stageHeight * dpr));
+    if (rippleCanvas.width !== width || rippleCanvas.height !== height) {
+      rippleCanvas.width = width;
+      rippleCanvas.height = height;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     measureTokens();
   }
@@ -317,7 +360,12 @@ export function createBoatLetterController(config) {
   resizeObserver.observe(zhBlock);
   document.fonts?.addEventListener("loadingdone", measureTokens);
 
+  function scheduleFrame() {
+    if (isOpen && rafId === null) rafId = requestAnimationFrame(tick);
+  }
+
   function onPointerMove(clientX, clientY, now) {
+    scheduleFrame();
     const rect = stage.getBoundingClientRect();
     const scale = rect.width / stage.offsetWidth || 1;
     targetX = (clientX - rect.left) / scale + (touchDrag?.center || 0);
@@ -379,11 +427,11 @@ export function createBoatLetterController(config) {
   });
 
   function tick(now) {
+    rafId = null;
     if (!isOpen) return;
-
-    const stageW = stage.clientWidth;
-    const stageH = stage.clientHeight;
-    ctx.clearRect(0, 0, stageW, stageH);
+    const started = measureFrame ? performance.now() : 0;
+    if (paintedRipples) ctx.clearRect(0, 0, stageWidth, stageHeight);
+    paintedRipples = false;
 
     const dx = targetX - boatX;
     const dy = targetY - boatY;
@@ -399,6 +447,7 @@ export function createBoatLetterController(config) {
 
       // 航行时船尾微微生出 V 形水痕
       if (Math.hypot(dx, dy) > 1.5) {
+        paintedRipples = true;
         const dir = dx >= 0 ? -1 : 1;
         ctx.save();
         ctx.strokeStyle = "rgba(128, 188, 208, 0.26)";
@@ -416,15 +465,22 @@ export function createBoatLetterController(config) {
     for (let i = ripples.length - 1; i >= 0; i--) {
       const ring = ripples[i];
       if (now-ring.born > (ring.strong?2750:1880)) ripples.splice(i,1);
-      else paintRipple(ring,now);
+      else {
+        paintRipple(ring, now);
+        paintedRipples = true;
+      }
     }
 
-    const current = { x: boatX, y: boatY + scrollBody.scrollTop };
-    updateText(now, lastBoat, current, Math.min(60, now - (lastFrame || now - 17)));
-    lastBoat = pointerInside ? current : null;
+    currentBoat.x = boatX;
+    currentBoat.y = boatY + scrollBody.scrollTop;
+    updateText(now, lastBoat, currentBoat, Math.min(60, now - (lastFrame || now - 17)));
+    previousBoat.x = currentBoat.x;
+    previousBoat.y = currentBoat.y;
+    lastBoat = pointerInside ? previousBoat : null;
     lastFrame = now;
+    if (measureFrame) measureFrame(started, performance.now());
 
-    rafId = requestAnimationFrame(tick);
+    if (pointerInside || ripples.length || wakes.size || fadingWaves.length || displaced.size || paintedRipples) scheduleFrame();
   }
 
   function open() {
@@ -450,12 +506,39 @@ export function createBoatLetterController(config) {
     });
   }
 
+  let hiddenAt;
+  document.addEventListener("visibilitychange", () => {
+    const now = performance.now();
+    if (document.hidden) {
+      hiddenAt = now;
+      return;
+    }
+    if (!isOpen || hiddenAt === undefined) return;
+    const pause = now - hiddenAt;
+    hiddenAt = undefined;
+    lastFrame = 0;
+    lastMotion += pause;
+    lastRipple += pause;
+    for (const ring of ripples) ring.born += pause;
+    for (const wake of wakes.values()) {
+      wake.arrival += pause;
+      wake.touched += pause;
+    }
+    if (activeWave) activeWave.start += pause;
+    for (const wave of fadingWaves) {
+      wave.start += pause;
+      wave.leftAt += pause;
+    }
+  });
+
   function close() {
     isOpen = false;
     pointerInside = false;
     touchDrag = null;
     ripples.length = 0;
     lastRipple = -Infinity;
+    if (paintedRipples) ctx.clearRect(0, 0, stageWidth, stageHeight);
+    paintedRipples = false;
     boatEl.classList.remove("is-visible");
     if (rafId) {
       cancelAnimationFrame(rafId);

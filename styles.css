@@ -535,8 +535,6 @@ body {
 .wave-token {
   display: inline-block;
   position: relative;
-  will-change: transform;
-  transform: translate3d(0, 0, 0);
 }
 
 /* ---------- 第三层竖版 4:3 相框大图预览 ---------- */

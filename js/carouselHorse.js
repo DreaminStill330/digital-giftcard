@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyImageTexture, reportImageError, subscribeImage, trackImageTexture } from "./imageResources.js";
+import { artworkSize, applyImageTexture, reportImageError, subscribeImage, trackImageTexture } from "./imageResources.js";
 import { markReference, placeReference } from "./referenceArt.js";
 
 const paints = [
@@ -7,6 +7,20 @@ const paints = [
   ["#CADDEB","#688DBE","#7FB2D6"], ["#D5E8C8","#6B9C82","#79B39F"],
   ["#E4CFEC","#9879BE","#AE84CC"], ["#F4D0BA","#AD725B","#DD916A"],
 ];
+
+const paintQueue = [];
+let paintFrame;
+
+function paintOnNextFrame(use) {
+  paintQueue.push(use);
+  if (paintFrame === undefined) paintFrame = requestAnimationFrame(paintOne);
+}
+
+function paintOne() {
+  const paint = paintQueue.shift();
+  paintFrame = paintQueue.length ? requestAnimationFrame(paintOne) : undefined;
+  paint();
+}
 
 export function carouselHorse(parent, index) {
   const horse=placeReference(parent,"ornate/horse",1.12,1.12*1199/1312,-.12,.39,.125,{thickness:.035});
@@ -22,12 +36,29 @@ export function carouselHorse(parent, index) {
     material.addEventListener("dispose", dispose);
     return [material, dispose];
   });
-  const unsubscribe = subscribeImage(path, image => {
+  // Spread six full-image recolor passes across frames so they cannot all
+  // block the harbor animation when the carousel is being prefetched.
+  const unsubscribe = subscribeImage(path, image => new Promise((resolve, reject) => {
+    paintOnNextFrame(() => {
+      try {
+        paintHorse(image);
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }), error => reportImageError(path, "canvas texture", error));
+  return horse;
+
+  function paintHorse(image) {
     for (const [material, dispose] of listeners) material.removeEventListener("dispose", dispose);
     if (!materials.size) return;
     const canvas = document.createElement("canvas");
-    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
-    const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
+    const [width, height] = artworkSize(path, image.naturalWidth, image.naturalHeight);
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, width, height);
     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
     const tones=paints[index%paints.length].map(hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)));
     const data=pixels.data;
@@ -65,6 +96,5 @@ export function carouselHorse(parent, index) {
     texture.anisotropy = 4;
     trackImageTexture(path, texture, `horse tint ${index + 1}`, { owned: true });
     for (const material of materials) applyImageTexture(material, texture);
-  }, error => reportImageError(path, "canvas texture", error));
-  return horse;
+  }
 }

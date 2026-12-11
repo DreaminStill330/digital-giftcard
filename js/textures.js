@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mobileRendering } from "./renderPerformance.js";
 import { applyImageTexture, reportImageError, subscribeMaterialImage, trackImageTexture } from "./imageResources.js";
 
 const paperCache = new Map();
@@ -428,6 +429,11 @@ export function createCutPaperMesh(shape, thickness = 0.032, faceMat, edgeMat = 
   const sideMat = edgeMat || createMattePaperMaterial("#FCF8F2");
   const mesh = new THREE.Mesh(geo, [faceMat, sideMat]);
   mesh.castShadow = true;
+  if (mobileRendering) {
+    geo.computeBoundingBox();
+    const bounds = geo.boundingBox;
+    mesh.castShadow = Math.max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y) >= .24;
+  }
   mesh.receiveShadow = true;
   return mesh;
 }

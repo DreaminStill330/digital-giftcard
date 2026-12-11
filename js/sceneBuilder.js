@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createRenderResolution, mobileRendering } from "./renderPerformance.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 /**
@@ -21,8 +22,8 @@ export function createStudioScene(container) {
     alpha: true,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(container.clientWidth, container.clientHeight);
+  const resolution = createRenderResolution(renderer, container);
+  resolution.resize(container.clientWidth || innerWidth, container.clientHeight || innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -49,7 +50,7 @@ export function createStudioScene(container) {
   const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.45);
   keyLight.position.set(-7.5, 11.5, 6.5);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.setScalar(mobileRendering ? 1024 : 2048);
   keyLight.shadow.camera.near = 1;
   keyLight.shadow.camera.far = 32;
   keyLight.shadow.camera.left = -9.5;
@@ -124,7 +125,7 @@ export function createStudioScene(container) {
     const h = container.clientHeight || window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    resolution.resize(w, h);
   };
   window.addEventListener("resize", onResize);
 
@@ -146,5 +147,7 @@ export function createStudioScene(container) {
     renderer,
     controls,
     updateAtmosphere,
+    resolution,
+    keyLight,
   };
 }

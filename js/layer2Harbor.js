@@ -57,15 +57,14 @@ export function createLayer2Harbor() {
       root.scale.y = Math.max(.001, progress);
       lift.update(progress);
       fly += ((letterOut ? 1 : 0) - fly) * Math.min(1, dt * 7);
+      if (!root.visible && !active) return;
       const breeze = elapsed * 1.55;
       letter.position.set(0, .53 + fly * 1.15 + Math.sin(breeze) * .034,
         .065 + Math.max(0, fly - .48) * .76);
       letter.rotation.z = Math.sin(breeze + .62) * .015;
       letter.rotation.x = Math.cos(breeze) * .009;
-      if (root.visible) {
-        rearMotion(elapsed);
-        frontMotion(elapsed);
-      }
+      rearMotion(elapsed);
+      frontMotion(elapsed);
       boat.rotation.z = Math.sin(elapsed * 1.8) * .045;
       boat.position.y = .70 + Math.sin(elapsed * 1.8 + .8) * .025;
     },
@@ -81,17 +80,31 @@ function createWaveMotion(sheet, width, height, amplitude, speed, phase) {
   const position = geometry.attributes.position;
   position.setUsage(THREE.DynamicDrawUsage);
   const uv = geometry.attributes.uv;
+  const columns = geometry.parameters.widthSegments + 1;
+  const crestByVertex = new Float64Array(position.count);
+  const baseByVertex = new Float64Array(position.count);
+  const waveByColumn = new Float64Array(columns);
+  const depthByColumn = new Float64Array(columns);
+  for (let i = 0; i < position.count; i++) {
+    const fromBase = uv.getY(i);
+    crestByVertex[i] = fromBase ** 1.24;
+    baseByVertex[i] = (fromBase - .5) * height;
+  }
 
   return elapsed => {
     const time = elapsed * speed + phase;
-    for (let i = 0; i < position.count; i++) {
-      const horizontal = uv.getX(i);
-      const fromBase = uv.getY(i);
-      const crest = fromBase ** 1.24;
+    for (let column = 0; column < columns; column++) {
+      const horizontal = uv.getX(column);
       const wave = Math.sin(horizontal * Math.PI * 3.2 - time * 2.0);
       const swell = Math.sin(horizontal * Math.PI * 1.4 + time * 1.4);
-      position.setY(i, (fromBase - .5) * height + amplitude * crest * (.68 * wave + .32 * swell));
-      position.setZ(i, amplitude * crest * .43 * Math.cos(horizontal * 8 - time * 2.0));
+      waveByColumn[column] = .68 * wave + .32 * swell;
+      depthByColumn[column] = Math.cos(horizontal * 8 - time * 2.0);
+    }
+    for (let i = 0; i < position.count; i++) {
+      const crest = amplitude * crestByVertex[i];
+      const column = i % columns;
+      position.setY(i, baseByVertex[i] + crest * waveByColumn[column]);
+      position.setZ(i, crest * .43 * depthByColumn[column]);
     }
     position.needsUpdate = true;
   };
