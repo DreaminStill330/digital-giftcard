@@ -5,16 +5,51 @@ import { mobileRendering } from "./renderPerformance.js";
 const siteRoot = new URL("../", import.meta.url);
 const r2TestPage = location.pathname === new URL("js/r2-test.html", siteRoot).pathname;
 const testArtwork = new Set([
-  "assets/reference/cover.webp",
-  "assets/reference/cover-lettering-base.webp",
   "assets/optimized/ornate/birthday-arch.webp",
   "assets/optimized/ornate/cake.webp",
+  "assets/optimized/ornate/carousel-back.webp",
+  "assets/optimized/ornate/carousel-base.webp",
+  "assets/optimized/ornate/carousel-facet.webp",
+  "assets/optimized/ornate/carousel-frame.webp",
+  "assets/optimized/ornate/carousel-valance.webp",
+  "assets/optimized/ornate/cloud-v2.webp",
+  "assets/optimized/ornate/harbor-envelope.webp",
+  "assets/optimized/ornate/harbor-frame-v2.webp",
+  "assets/optimized/ornate/harbor-lighthouse.webp",
+  "assets/optimized/ornate/harbor-waves.webp",
+  "assets/optimized/ornate/horse.webp",
+  "assets/optimized/ornate/letter-v2.webp",
+  "assets/optimized/ornate/moon-v2.webp",
+  "assets/optimized/ornate/plaque-v2.webp",
+  "assets/optimized/ornate/printer-v2.webp",
+  "assets/optimized/ornate/sail-v2.webp",
+  "assets/optimized/ornate/star-v2.webp",
+  "assets/optimized/photos/01-blush-pink.webp",
+  "assets/optimized/photos/02-buttercream.webp",
+  "assets/optimized/photos/03-sky-blue.webp",
+  "assets/optimized/photos/04-pistachio-mint.webp",
+  "assets/optimized/photos/05-lavender.webp",
+  "assets/optimized/photos/06-apricot.webp",
+  "assets/ornate/gift-box-icon.png",
+  "assets/ornate/theater-wing.webp",
+  "assets/reference/box-liner.webp",
+  "assets/reference/box-panel.webp",
+  "assets/reference/butterfly-body.webp",
+  "assets/reference/carrot.webp",
+  "assets/reference/cover-lettering-base.webp",
+  "assets/reference/cover.webp",
+  "assets/reference/dog.webp",
+  "assets/reference/meadow.webp",
+  "assets/reference/pig.webp",
+  "assets/reference/rabbit.webp",
+  "assets/reference/wing-left.webp",
+  "assets/reference/wing-right.webp",
 ]);
 function testDeliveryURL(url) {
   if (!r2TestPage) return url;
   const relative = url.startsWith(siteRoot.href) && url.slice(siteRoot.href.length);
   return testArtwork.has(relative)
-    ? "https://pub-16e604a4dd914a2888db4e84aa11c130.r2.dev/" + relative.split("/").pop()
+    ? "https://pub-16e604a4dd914a2888db4e84aa11c130.r2.dev/" + relative
     : url;
 }
 const images = new Map();
