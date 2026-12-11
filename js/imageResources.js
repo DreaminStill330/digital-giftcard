@@ -3,8 +3,7 @@ import * as THREE from "three";
 import { mobileRendering } from "./renderPerformance.js";
 
 const siteRoot = new URL("../", import.meta.url);
-const r2TestPage = location.pathname === new URL("js/r2-test.html", siteRoot).pathname;
-const testArtwork = new Set([
+const r2Artwork = new Set([
   "assets/optimized/ornate/birthday-arch.webp",
   "assets/optimized/ornate/cake.webp",
   "assets/optimized/ornate/carousel-back.webp",
@@ -45,10 +44,9 @@ const testArtwork = new Set([
   "assets/reference/wing-left.webp",
   "assets/reference/wing-right.webp",
 ]);
-function testDeliveryURL(url) {
-  if (!r2TestPage) return url;
+function artworkDeliveryURL(url) {
   const relative = url.startsWith(siteRoot.href) && url.slice(siteRoot.href.length);
-  return testArtwork.has(relative)
+  return r2Artwork.has(relative)
     ? "https://pub-16e604a4dd914a2888db4e84aa11c130.r2.dev/" + relative
     : url;
 }
@@ -369,7 +367,9 @@ export function loadImage(path, priority = 0, scope = null) {
     let useOriginal = !optimized;
     for (let retry = 0; ; retry++) {
       const queued = performance.now();
-      const attempt = { state: "queued", retry, requestUrl: testDeliveryURL(useOriginal ? url : imageURL(optimized)) };
+      const localUrl = useOriginal ? url : imageURL(optimized);
+      const requestUrl = retry === 2 ? localUrl : artworkDeliveryURL(localUrl);
+      const attempt = { state: "queued", retry, requestUrl };
       record.attempts.push(attempt);
       try {
         const image = await new Promise((resolve, reject) => {
@@ -407,7 +407,7 @@ export function loadImage(path, priority = 0, scope = null) {
           attempt.http !== 408 && attempt.http !== 429;
         if (retry === 2 || error.stage === "overall-timeout") throw error;
         if (clientFailure || error.stage === "decode") {
-          if (useOriginal && clientFailure) throw error;
+          if (useOriginal && clientFailure && requestUrl === localUrl) throw error;
           useOriginal = true;
         }
       }
