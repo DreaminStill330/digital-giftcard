@@ -3,6 +3,20 @@ import * as THREE from "three";
 import { mobileRendering } from "./renderPerformance.js";
 
 const siteRoot = new URL("../", import.meta.url);
+const r2TestPage = location.pathname === new URL("js/r2-test.html", siteRoot).pathname;
+const testArtwork = new Set([
+  "assets/reference/cover.webp",
+  "assets/reference/cover-lettering-base.webp",
+  "assets/optimized/ornate/birthday-arch.webp",
+  "assets/optimized/ornate/cake.webp",
+]);
+function testDeliveryURL(url) {
+  if (!r2TestPage) return url;
+  const relative = url.startsWith(siteRoot.href) && url.slice(siteRoot.href.length);
+  return testArtwork.has(relative)
+    ? "https://pub-16e604a4dd914a2888db4e84aa11c130.r2.dev/" + relative.split("/").pop()
+    : url;
+}
 const images = new Map();
 const textures = new Map();
 const records = new Map();
@@ -320,7 +334,7 @@ export function loadImage(path, priority = 0, scope = null) {
     let useOriginal = !optimized;
     for (let retry = 0; ; retry++) {
       const queued = performance.now();
-      const attempt = { state: "queued", retry, requestUrl: useOriginal ? url : imageURL(optimized) };
+      const attempt = { state: "queued", retry, requestUrl: testDeliveryURL(useOriginal ? url : imageURL(optimized)) };
       record.attempts.push(attempt);
       try {
         const image = await new Promise((resolve, reject) => {
