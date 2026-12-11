@@ -1,5 +1,5 @@
 import { installPerformanceDiagnostics, mobileRendering } from "./renderPerformance.js";
-import { collectImageGroup, getTexturePerformance, installTextureDiagnostics, reportImageError, retireUnusedImageTextures, setManagedImage } from "./imageResources.js";
+import { collectImageGroup, getTexturePerformance, imageReadiness, installTextureDiagnostics, reportImageError, retireUnusedImageTextures, setManagedImage } from "./imageResources.js";
 import { createPhotoDiagnostics } from "./photoDiagnostics.js";
 import * as THREE from "three";
 import { CARD_CONFIG } from "../config.js";
@@ -20,6 +20,7 @@ function bootstrap() {
   const textureDiagnostics = installTextureDiagnostics(renderer);
   const perf = installPerformanceDiagnostics(renderer, keyLight, getTexturePerformance);
   const coverImages = collectImageGroup(createCardCore);
+  coverImages.prepare(10);
   const card = coverImages.value;
   scene.add(card.root);
 
@@ -30,22 +31,31 @@ function bootstrap() {
     }
     return createLayer2Harbor();
   });
-  const carouselImages = collectImageGroup(() => createLayer3Carousel(CARD_CONFIG, photoDebug));
   const layer1 = cakeImages.value;
   const layer2 = harborImages.value;
-  const layer3 = carouselImages.value;
-  card.stageAnchor.add(layer1.root, layer2.root, layer3.root);
-  const pageImages = [coverImages, cakeImages, harborImages, carouselImages];
+  card.stageAnchor.add(layer1.root, layer2.root);
+
+  let carouselImages;
+  let layer3;
+  function ensureCarousel() {
+    if (carouselImages) return carouselImages;
+    carouselImages = collectImageGroup(() => createLayer3Carousel(CARD_CONFIG, photoDebug));
+    layer3 = carouselImages.value;
+    layer3.root.visible = false;
+    card.stageAnchor.add(layer3.root);
+    photoPickMeshes.push(...collectPickMeshes(layer3.root));
+    mainPickMeshes.push(...photoPickMeshes);
+    return carouselImages;
+  }
+
+  const pageImages = [coverImages, cakeImages, harborImages, {
+    prepare: (...args) => ensureCarousel().prepare(...args),
+    downgrade: priority => carouselImages?.downgrade(priority),
+  }];
 
   const giftImages = collectImageGroup(() => createGiftBoxEasterEgg(CARD_CONFIG, card));
   const giftBox = giftImages.value;
   scene.add(giftBox.root, giftBox.world);
-
-  // Prepare visible artwork first; give the first turn a head start once the
-  // cover sources settle. Later scenes are prepared one page ahead.
-  const coverReady = coverImages.prepare(10);
-  giftImages.prepare(5);
-  coverReady.then(() => cakeImages.prepare(1));
 
   const boatLetter = createBoatLetterController(CARD_CONFIG, perf?.letterFrame);
 
@@ -103,38 +113,86 @@ function bootstrap() {
   }
 
   const cardScenes = ["cover", "cake", "harbor", "carousel"];
-  let nextPageTimer;
-  let preparationId = 0;
-  let currentPageReady;
-  function cancelNextPage() {
-    clearTimeout(nextPageTimer);
-    preparationId++;
+  const coverBase = "assets/reference/cover.webp";
+  const coverTitle = "assets/reference/cover-lettering-base.webp";
+  const wings = ["wing-left", "wing-right", "butterfly-body"].map(name => `assets/reference/${name}.webp`);
+  const critical = [
+    [coverBase, coverTitle],
+    ["birthday-arch", "cake"].map(name => `assets/ornate/${name}.png`),
+    ["harbor-frame-v2", "harbor-waves", "harbor-lighthouse", "letter-v2", "harbor-envelope", "sail-v2"]
+      .map(name => `assets/ornate/${name}.png`),
+    ["carousel-back", "carousel-facet", "carousel-frame", "horse"].map(name => `assets/ornate/${name}.png`),
+  ];
+  const isCritical = (index, path) => critical[index].includes(path.replace(/^\.\//, ""));
+  const loading = document.querySelector("#paper-loading");
+  const loadingText = loading.querySelector("[role=status]");
+  const retry = loading.querySelector("button");
+  const pageLabels = ["正在展开贺卡封面", "正在准备生日蛋糕", "正在准备海洋信件", "正在准备旋转木马"];
+  let advancedFrom = -1;
+  let pendingRibbon = false;
+  let lastLoadingCheck = -Infinity;
+  let keptTextures = critical[0];
+
+  function preparePage(index) {
+    pageImages[index].prepare(10, path => isCritical(index, path));
+    pageImages[index].prepare(4, path => !isCritical(index, path));
   }
 
-  function prepareNextPage() {
-    cancelNextPage();
-    const next = pageImages[currentLayer + 1];
-    if (!next) return;
-    if (!mobileRendering) {
-      next.prepare(1);
-      return;
-    }
-    // Start look-ahead after the current artwork is ready and has had time
-    // to appear. A fast turn still promotes the requested page immediately.
-    const id = preparationId;
-    currentPageReady?.then(() => {
-      if (id !== preparationId) return;
-      nextPageTimer = setTimeout(() => next.prepare(1), 1100);
-    });
+  function showLoading(label, failed = []) {
+    loading.hidden = !label;
+    const text = failed.length ? `图片未能就绪 · ${failed.join("、")}` : label;
+    if (loadingText.textContent !== text) loadingText.textContent = text;
+    retry.hidden = !failed.length;
   }
+
+  function checkLoading(now) {
+    if (now && now - lastLoadingCheck < 100) return;
+    if (now) lastLoadingCheck = now;
+    if (pendingRibbon) {
+      const state = imageReadiness(wings, false);
+      if (!state.ready) {
+        showLoading("正在准备蝴蝶翅膀", state.failed);
+        return;
+      }
+      pendingRibbon = false;
+      runGiftAction("giftRibbon");
+    }
+    const coverStates = currentLayer === 0 ? [imageReadiness([coverBase]), imageReadiness([coverTitle])] : null;
+    const primary = coverStates ? coverStates.some(state => state.ready) :
+      imageReadiness(currentLayer === 1 ? critical[1] : [critical[currentLayer][0]]).ready;
+    const artwork = coverStates ? null : imageReadiness(critical[currentLayer], false);
+    const ready = primary && (artwork?.ready ?? true);
+    const failures = giftFocused ? [] : (artwork?.failed ?? coverStates.flatMap(state => state.failed));
+    showLoading((!ready && !giftFocused) || failures.length ? pageLabels[currentLayer] : "", failures);
+    if (!primary || advancedFrom === currentLayer || giftFocused) return;
+    advancedFrom = currentLayer;
+    const next = currentLayer + 1;
+    if (pageImages[next]) {
+      pageImages[next].prepare(7, path => isCritical(next, path));
+      if (next === 3) pageImages[next].prepare(1, path => /photos\//.test(path));
+    }
+    if (currentLayer === 0) giftBox.prepareButterfly(1);
+  }
+
+  retry.addEventListener("click", () => {
+    if (pendingRibbon) giftBox.prepareButterfly(10);
+    else preparePage(currentLayer);
+    showLoading(pendingRibbon ? "正在准备蝴蝶翅膀" : pageLabels[currentLayer]);
+  });
 
   function setLayer(layerIdx) {
     if (layerIdx !== 2) closeLetterView();
+    const previous = currentLayer;
     currentLayer = Math.max(0, Math.min(3, layerIdx));
+    pendingRibbon = false;
+    if (previous !== currentLayer) advancedFrom = -1;
+    keptTextures = critical.slice(Math.max(0, currentLayer - 1), currentLayer + 2).flat();
+    pageImages.forEach((group, index) => {
+      if (index !== currentLayer) group.downgrade(0);
+    });
     perf?.sceneRequested(cardScenes[currentLayer]);
-    currentPageReady = pageImages[currentLayer].prepare(10);
-    if (currentLayer > 0) prepareNextPage();
-    else cancelNextPage();
+    preparePage(currentLayer);
+    checkLoading(0);
     const isOpen = currentLayer > 0;
     previousPage.disabled = !isOpen;
     nextPage.disabled = currentLayer === 3;
@@ -149,7 +207,7 @@ function bootstrap() {
 
     layer1.setActive(currentLayer === 1);
     layer2.setActive(currentLayer === 2);
-    layer3.setActive(currentLayer === 3);
+    layer3?.setActive(currentLayer === 3);
     if (currentLayer !== 3) {
       closePhotoModal();
       suppressPhotoHover = false;
@@ -190,7 +248,6 @@ function bootstrap() {
     if (currentLayer !== 2) setLayer(2);
     layer2.setLetterFlyOut(true);
     perf?.sceneRequested("letter");
-    if (mobileRendering) cancelNextPage();
     clearTimeout(letterTimer);
     letterTimer = setTimeout(() => {
       letterModal.classList.remove("hidden");
@@ -200,7 +257,6 @@ function bootstrap() {
 
   function closeLetterView() {
     clearTimeout(letterTimer);
-    if (mobileRendering && !letterModal.classList.contains("hidden")) prepareNextPage();
     letterModal.classList.add("hidden");
     boatLetter.close();
     layer2.setLetterFlyOut(false);
@@ -237,14 +293,14 @@ function bootstrap() {
       photoModalCaption.classList.add("hidden");
     }
     photoModal.classList.remove("hidden");
-    layer3.setPreviewOpen(true);
+    layer3?.setPreviewOpen(true);
     resetPhotoHover();
   }
 
   function resetPhotoHover() {
     hoveredFacet = null;
     lastPhotoHoverCheck = -Infinity;
-    layer3.setHoverPaused(false);
+    layer3?.setHoverPaused(false);
   }
 
   function closePhotoModal() {
@@ -252,7 +308,7 @@ function bootstrap() {
     cancelPhotoPreview?.();
     cancelPhotoPreview = undefined;
     photoModal.classList.add("hidden");
-    layer3.setPreviewOpen(false);
+    layer3?.setPreviewOpen(false);
     suppressPhotoHover = photoFacetAtPointer() !== null;
     photoClosePoint = photoMouse;
     resetPhotoHover();
@@ -274,10 +330,10 @@ function bootstrap() {
   });
 
   document.getElementById("carousel-prev").addEventListener("click", () => {
-    layer3.stepFacet(-1);
+    layer3?.stepFacet(-1);
   });
   document.getElementById("carousel-next").addEventListener("click", () => {
-    layer3.stepFacet(1);
+    layer3?.stepFacet(1);
   });
 
   const dragModeBtn = document.getElementById("toggle-drag-mode");
@@ -346,7 +402,7 @@ function bootstrap() {
     return meshes;
   }
   const mainPickMeshes = collectPickMeshes(scene);
-  const photoPickMeshes = collectPickMeshes(layer3.root);
+  const photoPickMeshes = [];
   const butterflyPickMeshes = collectPickMeshes(giftBox.butterfly);
   let pointerState = null;
 
@@ -401,7 +457,7 @@ function bootstrap() {
       hoveredFacet = facet;
       hoverStarted = now;
     }
-    layer3.setHoverPaused(!suppressPhotoHover && facet !== null && now - hoverStarted >= 800);
+    layer3?.setHoverPaused(!suppressPhotoHover && facet !== null && now - hoverStarted >= 800);
   }
   function pageDirection(hit) {
     if (!hit) return 0;
@@ -475,17 +531,12 @@ function bootstrap() {
       } else if (data.action === "openPrintedVoucher") {
         showVoucher();
       } else if (["giftRibbon", "giftLid", "giftWall", "chaseButterfly"].includes(data.action)) {
-        giftImages.prepare(10);
-        if (data.action === "giftWall") printerImages.prepare(1);
-        const view = giftBox.interact(data.action, clock.elapsedTime);
-        if (view) {
-          giftFocused = true;
-          whisperEl.classList.add("is-faded");
-          homeBtn.classList.remove("hidden");
-          if (view === "focus") focusCamera([4.97, 3.45, 5.78], [4.02, 0.65, 2.25]);
-          if (view === "overhead") focusCamera([4.47, 6.0, 3.35], [4.02, 0.45, 2.25]);
-          if (view === "unfold") focusCamera([4.87, 4.25, 6.7], [3.97, 0.28, 2.25]);
-        }
+        const action = data.action;
+        if (action === "giftRibbon" && !imageReadiness(wings, false).ready) {
+          pendingRibbon = true;
+          giftBox.prepareButterfly(10);
+          checkLoading(0);
+        } else runGiftAction(action);
       } else if (data.action === "openGiftNote") {
         giftModal.classList.remove("hidden");
       } else if (data.action === "openLetter") {
@@ -521,7 +572,24 @@ function bootstrap() {
     canvas.classList.remove("butterfly-hover");
   });
 
+  function runGiftAction(action) {
+    // The original flight checks the entire card bounds, including folded pages.
+    if (action === "giftRibbon") ensureCarousel();
+    giftImages.prepare(10);
+    if (action === "giftWall") printerImages.prepare(1);
+    const view = giftBox.interact(action, clock.elapsedTime);
+    if (view) {
+      giftFocused = true;
+      whisperEl.classList.add("is-faded");
+      homeBtn.classList.remove("hidden");
+      if (view === "focus") focusCamera([4.97, 3.45, 5.78], [4.02, 0.65, 2.25]);
+      if (view === "overhead") focusCamera([4.47, 6.0, 3.35], [4.02, 0.45, 2.25]);
+      if (view === "unfold") focusCamera([4.87, 4.25, 6.7], [3.97, 0.28, 2.25]);
+    }
+  }
+
   setLayer(0);
+  giftImages.prepare(2);
 
   const clock = new THREE.Clock();
   document.addEventListener("visibilitychange", () => {
@@ -561,7 +629,7 @@ function bootstrap() {
     layer1.update(dt, elapsed);
     layer2.update(dt, elapsed);
     updatePhotoHover(performance.now());
-    layer3.update(dt, elapsed);
+    layer3?.update(dt, elapsed);
     if (hoverPoint && giftBox.butterfly.visible && elapsed - lastHoverCheck > .06) {
       lastHoverCheck = elapsed;
       butterflyHovered = Boolean(getHit(...hoverPoint, butterflyPickMeshes));
@@ -575,10 +643,11 @@ function bootstrap() {
     }
 
     printer.update(dt);
-    retireUnusedImageTextures(scene, frameStart);
+    retireUnusedImageTextures(scene, frameStart, keptTextures);
     const beforeRender = perf ? performance.now() : 0;
     renderer.render(scene, camera);
     perf?.end(beforeRender);
+    checkLoading(performance.now());
     textureDiagnostics.afterRender();
   }
 

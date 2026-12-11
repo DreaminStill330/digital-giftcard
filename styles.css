@@ -634,3 +634,32 @@ body {
   .tool-pill { padding-inline: 6px; }
 }
 .letter-poet-tag[hidden] { display: none; }
+
+.paper-loading {
+  position: fixed;
+  z-index: 9;
+  inset: auto 16px max(82px, calc(env(safe-area-inset-bottom) + 72px));
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(390px, calc(100vw - 32px));
+  padding: .65rem 1.1rem;
+  color: var(--ink-soft);
+  background: #fff9f0ed;
+  border: 1px solid #e2c7a1;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px #8c557125, inset 0 0 0 3px #fffdf9;
+  font-size: .82rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.paper-loading button {
+  pointer-events: auto;
+  margin-inline-start: .55rem;
+  border: 1px solid #e2c7a1;
+  border-radius: 999px;
+  background: #fffdf9;
+  color: inherit;
+  padding: .25rem .65rem;
+}

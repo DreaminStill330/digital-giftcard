@@ -1,3 +1,4 @@
+import { optimizedArt } from "./optimizedArt.js";
 import * as THREE from "three";
 import { mobileRendering } from "./renderPerformance.js";
 
@@ -36,7 +37,7 @@ function artworkSource(path, image) {
   return canvas;
 }
 
-export function retireUnusedImageTextures(scene, now) {
+export function retireUnusedImageTextures(scene, now, keep = []) {
   if (!mobileRendering || now - lastSweep < 1500) return;
   lastSweep = now;
   const touch = material => {
@@ -48,9 +49,20 @@ export function retireUnusedImageTextures(scene, now) {
     else touch(object.material);
     if (object.castShadow) touch(object.customDepthMaterial);
   });
-  for (const texture of residentTextures) {
+  const protectedUrls = new Set(keep.map(imageURL));
+  let bytes = [...residentTextures].reduce((sum, texture) => {
+    const [w, h] = texture.userData.imageResource.size;
+    return sum + w * h * 16 / 3;
+  }, 0);
+  const budget = 120 * 1048576;
+  const oldest = [...residentTextures].sort((a, b) =>
+    a.userData.imageResource.lastUseMs - b.userData.imageResource.lastUseMs);
+  for (const texture of oldest) {
     const item = texture.userData.imageResource;
-    if (now - item.lastUseMs < 20_000 || item.size[0] * item.size[1] < 256 ** 2) continue;
+    const age = now - item.lastUseMs;
+    if (protectedUrls.has(item.url) || age < 8_000 || (age < 60_000 && bytes <= budget) ||
+        item.size[0] * item.size[1] < 256 ** 2) continue;
+    bytes -= item.size[0] * item.size[1] * 16 / 3;
     // Release Three.js's GPU allocation while retaining the same texture,
     // decoded image and material references for the next visible frame.
     evicting.add(texture);
@@ -60,6 +72,24 @@ export function retireUnusedImageTextures(scene, now) {
       evicting.delete(texture);
     }
   }
+}
+
+export function imageReadiness(paths, requireUpload = true) {
+  const entries = paths.map(path => records.get(imageURL(path)));
+  return {
+    ready: entries.every(record => record?.status === "decoded" &&
+      record.textures.some(texture => texture.bindings > 0 &&
+        (requireUpload ? texture.resident : true))),
+    failed: entries.filter(record => record?.status === "failed" ||
+      (record?.errors?.length && !record.textures.some(texture => texture.bindings > 0)))
+      .map(record => {
+        const last = record.attempts.at(-1);
+        const reason = last?.http >= 400 ? `HTTP ${last.http}` :
+          last?.stage?.includes("timeout") ? "超时" :
+          last?.stage === "decode" ? "解码失败" : "加载失败";
+        return `${record.name.split("/").at(-1)}（${reason}）`;
+      }),
+  };
 }
 
 export function getTexturePerformance() {
@@ -98,7 +128,43 @@ const jobs = new Map();
 const queue = [];
 let activeLoads = 0;
 let backgroundLoads = 0;
+let lookaheadLoads = 0;
 let imageGroup;
+const decodeQueue = [];
+let activeDecodes = 0;
+const imageUses = new Map();
+let useFrame;
+
+function scheduleImageUse(url, use) {
+  if (!imageUses.has(url)) imageUses.set(url, []);
+  imageUses.get(url).push(use);
+  if (useFrame === undefined) useFrame = requestAnimationFrame(flushImageUse);
+}
+
+function flushImageUse() {
+  useFrame = undefined;
+  const ready = [...imageUses.keys()].sort((a, b) =>
+    (records.get(b)?.priority ?? 0) - (records.get(a)?.priority ?? 0));
+  for (const url of ready.slice(0, 2)) {
+    const uses = imageUses.get(url);
+    imageUses.delete(url);
+    for (const use of uses) use();
+  }
+  if (imageUses.size && useFrame === undefined) useFrame = requestAnimationFrame(flushImageUse);
+}
+
+function drainDecodes() {
+  decodeQueue.sort((a, b) => b.job.priority - a.job.priority);
+  while (activeDecodes < 2 && decodeQueue.length) {
+    const { resolve } = decodeQueue.shift();
+    activeDecodes++;
+    resolve(() => {
+      activeDecodes--;
+      drainDecodes();
+      drainQueue();
+    });
+  }
+}
 
 // Scene construction stays synchronous while its image requests remain parked.
 export function collectImageGroup(build) {
@@ -107,32 +173,57 @@ export function collectImageGroup(build) {
   imageGroup = starters;
   try {
     const value = build();
-    return { value, prepare(priority = 0) {
-      return Promise.allSettled([...starters].map(start => start(priority)));
+    return { value, prepare(priority = 0, include = () => true) {
+      return Promise.allSettled([...starters].filter(start => include(start.path)).map(start => start(priority)));
+    }, downgrade(priority) {
+      for (const start of starters) {
+        const job = jobs.get(imageURL(start.path));
+        if (job?.claims.has(starters)) {
+          job.claims.set(starters, priority);
+          updateJobPriority(job);
+        }
+      }
+      drainQueue();
     } };
   } finally {
     imageGroup = previous;
   }
 }
 
+function updateJobPriority(job) {
+  job.priority = Math.max(...job.claims.values());
+  job.record.priority = job.priority;
+}
+
 function drainQueue() {
   queue.sort((a, b) => b.job.priority - a.job.priority);
-  while (queue.length && activeLoads < concurrentLoads) {
-    const background = queue[0].job.priority <= 1;
-    if (background && backgroundLoads >= 2) return;
+  while (queue.length && activeLoads < concurrentLoads && activeLoads + decodeQueue.length < 6) {
+    const priority = queue[0].job.priority;
+    const background = priority < 7;
+    const lookahead = priority === 7;
+    if (priority < 8 && backgroundLoads + lookaheadLoads >= 3) return;
+    if ((background && backgroundLoads >= 2) || (lookahead && lookaheadLoads >= 2)) return;
     const { run, resolve, reject, expires } = queue.shift();
     clearTimeout(expires);
     activeLoads++;
     if (background) backgroundLoads++;
-    run().then(resolve, reject).finally(() => {
+    if (lookahead) lookaheadLoads++;
+    let downloading = true;
+    const release = () => {
+      if (!downloading) return;
+      downloading = false;
       activeLoads--;
       if (background) backgroundLoads--;
+      if (lookahead) lookaheadLoads--;
       drainQueue();
-    });
+    };
+    run(release).then(resolve, reject).finally(release);
   }
 }
 
-async function download(url, attempt, deadline) {
+async function download(url, attempt, job, releaseDownload) {
+  const deadline = job.deadline;
+  let releaseDecode;
   const controller = new AbortController();
   const start = performance.now();
   let timer;
@@ -157,6 +248,12 @@ async function download(url, attempt, deadline) {
     attempt.bytes = blob.size;
     attempt.state = "downloaded";
     stage = "decode";
+    const queuedDecode = performance.now();
+    const admission = new Promise(resolve => decodeQueue.push({ job, resolve }));
+    releaseDownload();
+    drainDecodes();
+    releaseDecode = await admission;
+    attempt.decodeQueueMs = Math.round(performance.now() - queuedDecode);
     const image = new Image();
     objectURL = URL.createObjectURL(blob);
     const decodeStart = performance.now();
@@ -187,38 +284,53 @@ async function download(url, attempt, deadline) {
     throw failure(category, error?.message || String(error));
   } finally {
     clearTimeout(timer);
+    releaseDecode?.();
     if (!("downloadMs" in attempt)) attempt.downloadMs = Math.round(performance.now() - start);
     if (objectURL && !decoded) URL.revokeObjectURL(objectURL);
   }
 }
 
-export function loadImage(path, priority = 0) {
+export function loadImage(path, priority = 0, scope = null) {
   const url = imageURL(path);
   const current = jobs.get(url);
-  if (current && priority > current.priority) {
-    current.priority = priority;
+  if (current) {
+    current.claims.set(scope, Math.max(current.claims.get(scope) ?? priority, priority));
+    updateJobPriority(current);
+    drainDecodes();
     drainQueue();
   }
-  if (images.has(url)) return images.get(url);
+  if (images.has(url)) {
+    if (!current) {
+      const record = records.get(url);
+      record.priority = Math.max(record.priority, priority);
+    }
+    return images.get(url);
+  }
   const record = records.get(url) || { url, name: path, attempts: [], textures: [] };
   records.set(url, record);
   record.status = "loading";
-  const job = { priority, deadline: 0 };
+  const job = { priority, deadline: 0, record, claims: new Map([[scope, priority]]) };
+  updateJobPriority(job);
   jobs.set(url, job);
+  const requestedUrl = new URL(url);
+  const optimized = requestedUrl.origin === siteRoot.origin &&
+    requestedUrl.pathname.startsWith(siteRoot.pathname) && !requestedUrl.search
+    ? optimizedArt[requestedUrl.pathname.slice(siteRoot.pathname.length)] : undefined;
   const pending = (async () => {
+    let useOriginal = !optimized;
     for (let retry = 0; ; retry++) {
       const queued = performance.now();
-      const attempt = { state: "queued", retry };
+      const attempt = { state: "queued", retry, requestUrl: useOriginal ? url : imageURL(optimized) };
       record.attempts.push(attempt);
       try {
         const image = await new Promise((resolve, reject) => {
-          const task = { job, resolve, reject, run: async () => {
+          const task = { job, resolve, reject, run: async release => {
             const start = performance.now();
             if (!job.deadline) job.deadline = start + loadBudget;
             attempt.queueMs = Math.round(start - queued);
             attempt.state = "requesting";
             try {
-              return await download(url, attempt, job.deadline);
+              return await download(attempt.requestUrl, attempt, job, release);
             } finally {
               attempt.ms = Math.round(performance.now() - start);
             }
@@ -244,7 +356,11 @@ export function loadImage(path, priority = 0) {
         console.warn("[image resource]", url, attempt);
         const clientFailure = attempt.http >= 400 && attempt.http < 500 &&
           attempt.http !== 408 && attempt.http !== 429;
-        if (retry === 2 || clientFailure || error.stage === "overall-timeout") throw error;
+        if (retry === 2 || error.stage === "overall-timeout") throw error;
+        if (clientFailure || error.stage === "decode") {
+          if (useOriginal && clientFailure) throw error;
+          useOriginal = true;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 750 * 2 ** retry));
     }
@@ -278,18 +394,22 @@ export function subscribeImage(path, use, onError = error => reportImageError(pa
   const notify = image => {
     if (!active || notified) return;
     notified = true;
-    Promise.resolve().then(() => {
-      if (active) return use(image);
-    }).catch(error => {
-      if (active) onError(error);
-    }).finally(cancel);
+    scheduleImageUse(url, () => {
+      Promise.resolve().then(() => {
+        if (active) return use(image);
+      }).then(cancel, error => {
+        notified = false;
+        observed = undefined;
+        if (active) onError(error);
+      });
+    });
   };
   const startOnReconnect = () => start();
   const start = (priority = 0) => {
     if (!active) return;
     if (!requested) window.addEventListener("online", startOnReconnect);
     requested = true;
-    const pending = loadImage(path, priority);
+    const pending = loadImage(path, priority, group ?? null);
     if (pending === observed) return pending;
     observed = pending;
     pending.then(notify, error => {
@@ -297,6 +417,7 @@ export function subscribeImage(path, use, onError = error => reportImageError(pa
     });
     return pending;
   };
+  start.path = path;
   listeners.add(notify);
   if (group) group.add(start);
   else start();
@@ -312,11 +433,8 @@ export function subscribeMaterialImage(path, material, use, onError) {
     material.removeEventListener("dispose", dispose);
   };
   const cancel = subscribeImage(path, async image => {
-    try {
-      await use(image, () => alive);
-    } finally {
-      material.removeEventListener("dispose", dispose);
-    }
+    await use(image, () => alive);
+    material.removeEventListener("dispose", dispose);
   }, onError);
   material.addEventListener("dispose", dispose);
   return dispose;
@@ -331,7 +449,7 @@ export function setManagedImage(path, element, onError) {
 export function trackImageTexture(path, texture, label, { owned = false } = {}) {
   const record = records.get(imageURL(path));
   const item = {
-    label, state: "created", size: [texture.image.width, texture.image.height],
+    label, url: record.url, createdMs: performance.now(), state: "created", size: [texture.image.width, texture.image.height],
     bindings: 0, uploadCallbacks: 0, resident: false, owned,
   };
   record.textures.push(item);
@@ -407,8 +525,10 @@ export function bindImage(material, path) {
   const previousMap = material.map;
   material.visible = false;
   const cancel = subscribeMaterialImage(path, material, image => {
+    if (material.map !== previousMap) return;
+    const texture = imageTexture(path, image);
     if (bindings.get(material) === cancel) bindings.delete(material);
-    if (material.map === previousMap) applyImageTexture(material, imageTexture(path, image));
+    applyImageTexture(material, texture);
   });
   bindings.set(material, cancel);
   return material;

@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Happy Birthday!</title>
+  <link rel="preload" href="./assets/reference/cover.webp" as="fetch" crossorigin fetchpriority="high" />
+  <link rel="preload" href="./assets/reference/cover-lettering-base.webp" as="fetch" crossorigin fetchpriority="high" />
   <link rel="icon" type="image/png" sizes="128x128" href="./assets/ornate/gift-box-icon.png" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -33,6 +35,10 @@
 
   <!-- 3D 纸艺贺卡主舞台 -->
   <main id="canvas-stage" class="canvas-stage"></main>
+  <div id="paper-loading" class="paper-loading">
+    <span role="status" aria-live="polite">正在展开贺卡封面</span>
+    <button type="button" hidden>重试</button>
+  </div>
 
   <!-- 极简手势微提示（首次打开后轻柔淡出） -->
   <div class="gesture-whisper" id="gesture-whisper">

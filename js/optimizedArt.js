@@ -1,0 +1,28 @@
+// Optimized runtime copies. Logical paths continue to identify the original artwork.
+export const optimizedArt = {
+  "assets/ornate/birthday-arch.png": "assets/optimized/ornate/birthday-arch.webp",
+  "assets/ornate/cake.png": "assets/optimized/ornate/cake.webp",
+  "assets/ornate/carousel-back.png": "assets/optimized/ornate/carousel-back.webp",
+  "assets/ornate/carousel-base.png": "assets/optimized/ornate/carousel-base.webp",
+  "assets/ornate/carousel-facet.png": "assets/optimized/ornate/carousel-facet.webp",
+  "assets/ornate/carousel-frame.png": "assets/optimized/ornate/carousel-frame.webp",
+  "assets/ornate/carousel-valance.png": "assets/optimized/ornate/carousel-valance.webp",
+  "assets/ornate/cloud-v2.png": "assets/optimized/ornate/cloud-v2.webp",
+  "assets/ornate/harbor-envelope.png": "assets/optimized/ornate/harbor-envelope.webp",
+  "assets/ornate/harbor-frame-v2.png": "assets/optimized/ornate/harbor-frame-v2.webp",
+  "assets/ornate/harbor-lighthouse.png": "assets/optimized/ornate/harbor-lighthouse.webp",
+  "assets/ornate/harbor-waves.png": "assets/optimized/ornate/harbor-waves.webp",
+  "assets/ornate/horse.png": "assets/optimized/ornate/horse.webp",
+  "assets/ornate/letter-v2.png": "assets/optimized/ornate/letter-v2.webp",
+  "assets/ornate/moon-v2.png": "assets/optimized/ornate/moon-v2.webp",
+  "assets/ornate/plaque-v2.png": "assets/optimized/ornate/plaque-v2.webp",
+  "assets/ornate/printer-v2.png": "assets/optimized/ornate/printer-v2.webp",
+  "assets/ornate/sail-v2.png": "assets/optimized/ornate/sail-v2.webp",
+  "assets/ornate/star-v2.png": "assets/optimized/ornate/star-v2.webp",
+  "assets/photos/01-blush-pink.jpg": "assets/optimized/photos/01-blush-pink.webp",
+  "assets/photos/02-buttercream.jpg": "assets/optimized/photos/02-buttercream.webp",
+  "assets/photos/03-sky-blue.jpg": "assets/optimized/photos/03-sky-blue.webp",
+  "assets/photos/04-pistachio-mint.jpg": "assets/optimized/photos/04-pistachio-mint.webp",
+  "assets/photos/05-lavender.jpg": "assets/optimized/photos/05-lavender.webp",
+  "assets/photos/06-apricot.jpg": "assets/optimized/photos/06-apricot.webp"
+};

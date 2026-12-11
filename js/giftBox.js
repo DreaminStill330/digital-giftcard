@@ -401,8 +401,8 @@ export function createGiftBoxEasterEgg(config, card) {
   }));
   const story = storyImages.value;
   const prepareContents = priority => {
-    animalImages.prepare(priority);
-    storyImages.prepare(priority);
+    storyImages.prepare(priority >= 8 ? priority : 7);
+    animalImages.prepare(priority >= 8 ? 4 : priority);
   };
   let openAnim = 0;
   const update = (dt, elapsed, hovered) => {
@@ -418,6 +418,7 @@ export function createGiftBoxEasterEgg(config, card) {
     world: story.world,
     butterfly: story.butterfly,
     prepareContents,
+    prepareButterfly: priority => storyImages.prepare(priority),
     interact(action) {
       if (action === "giftRibbon" || action === "giftLid") prepareContents(10);
       return story.interact(action);
